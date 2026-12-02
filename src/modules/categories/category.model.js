@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const softDelete = require('../../utils/softDelete.plugin');
 
 const categorySchema = new mongoose.Schema(
   {
@@ -17,8 +18,11 @@ const categorySchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-// Partial + Case-insensitive - Only active names are unique, deleted names can be reused
+// Soft delete: isDeleted / deletedAt / deletedBy + default query scope (relative path - seeds run without module-alias)
+categorySchema.plugin(softDelete);
+
+// Partial + Case-insensitive - Only non-deleted names are unique, deleted names can be reused
 // Quiz == quiz, Deleted Quiz can be recreated
-categorySchema.index({ name: 1 }, { unique: true, partialFilterExpression: { isActive: true }, collation: { locale: 'en', strength: 2 } });
+categorySchema.index({ name: 1 }, { unique: true, partialFilterExpression: { isDeleted: false }, collation: { locale: 'en', strength: 2 } });
 
 module.exports = mongoose.model('Category', categorySchema);

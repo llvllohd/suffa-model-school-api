@@ -23,10 +23,11 @@ const getDefaults = (query) => {
 
 const getPercentage = (present, total) => (total > 0 ? Number(((present / total) * 100).toFixed(1)) : 0);
 
-// Count only active users - users with User.isActive = false are excluded
+// Count only active users - inactive (isActive = false) and deleted users are excluded.
+// A soft-deleted User populates as null (default scope), so require an explicit isActive === true.
 const countActive = async (Model) => {
   const docs = await Model.find({}).populate('userId', 'isActive').lean();
-  return docs.filter((d) => d.userId?.isActive !== false).length;
+  return docs.filter((d) => d.userId?.isActive === true).length;
 };
 
 // GET /api/v1/dashboard/admin - Admin only

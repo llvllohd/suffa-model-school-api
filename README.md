@@ -94,7 +94,6 @@ Authentication is via the `token` cookie set at login. "Own" means the caller on
 | POST | `/auth/forgot-password/otp` | - | Send reset OTP by email |
 | POST | `/auth/verify-otp` | - | Verify OTP |
 | POST | `/auth/password/reset/otp` | - | Reset password using OTP |
-| PUT | `/auth/password/update` | any | Change own password |
 
 ### Users
 
@@ -105,6 +104,8 @@ Authentication is via the `token` cookie set at login. "Own" means the caller on
 | POST | `/users` | admin | Create an admin, teacher or student (with profile) |
 
 There is no public registration; the admin creates all accounts.
+
+Account status and soft-delete fields live on `User`, not on the `Teacher` or `Student` profile documents. Soft-delete fields are also used by classes, sections, categories, subjects, subject allocations, and subject assignments. Mark sheets and attendance records are historical records and do not have `isActive` or soft-delete fields.
 
 ### Master data
 
@@ -122,14 +123,18 @@ There is no public registration; the admin creates all accounts.
 
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| GET | `/teachers` | admin, teacher | List teachers |
+| GET | `/teachers` | admin, teacher | Paginated list (`page`, `limit`, `status`; teachers see active only) |
 | GET | `/teachers/:id` | admin, teacher | Get teacher |
 | PATCH | `/teachers/:id` | admin | Update teacher |
-| DELETE | `/teachers/:id` | admin | Deactivate teacher |
-| GET | `/students` | admin, teacher | List students (filterable, paginated) |
+| PATCH | `/teachers/:id/status` | admin | Activate or deactivate teacher |
+| DELETE | `/teachers/:id` | admin | Soft-delete teacher |
+| POST | `/teachers/:id/restore` | admin | Restore soft-deleted teacher (inactive until reactivated) |
+| GET | `/students` | admin, teacher | Paginated list (`page`, `limit`, `classId`, `sectionId`, `status`; teachers see active only) |
 | GET | `/students/:id` | admin, teacher, student (own) | Get student |
 | PATCH | `/students/:id` | admin | Update student |
-| DELETE | `/students/:id` | admin | Deactivate student |
+| PATCH | `/students/:id/status` | admin | Activate or deactivate student |
+| DELETE | `/students/:id` | admin | Soft-delete student |
+| POST | `/students/:id/restore` | admin | Restore soft-deleted student (inactive until reactivated) |
 
 ### Subject allocations and monthly assignments
 
@@ -193,7 +198,7 @@ src/
 └── views/           # Handlebars email templates
 seeds/               # seed.dev.js, seed.prod.js
 suffa.context.md     # Domain + backend spec: roles, permissions, data model, rules, auth, endpoints
-suffa.frontend.md    # Guide for the Nuxt 4 PWA frontend (separate repo)
+suffa.api.md         # Frontend-facing reference for mounted API endpoints
 ```
 
 ## Notes

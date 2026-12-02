@@ -1,4 +1,5 @@
 const { z } = require('zod');
+const { statusQueryField, statusBodySchema } = require('../../utils/userStatus');
 
 const reqString = (requiredMsg, typeMsg) =>
   z.string({
@@ -34,10 +35,14 @@ const addressField = reqString('Address is required', 'Address must be a string'
   .optional();
 
 // GET /api/v1/students?classId=&sectionId= - Both optional, .strict() blocks ?foo=bar
+// ?status=active|inactive|all - admin only effect (teachers always get active students)
 const studentQuerySchema = z
   .object({
     classId: objectIdField('Class').optional(),
     sectionId: objectIdField('Section').optional(),
+    status: statusQueryField,
+    page: z.coerce.number().int().min(1).default(1).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(10).optional(),
   })
   .strict();
 
@@ -73,4 +78,4 @@ const studentParamsSchema = z
   })
   .strict();
 
-module.exports = { updateStudentSchema, studentParamsSchema, studentQuerySchema };
+module.exports = { updateStudentSchema, studentParamsSchema, studentQuerySchema, studentStatusSchema: statusBodySchema };

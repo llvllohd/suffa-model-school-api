@@ -66,7 +66,6 @@ exports.deleteCategory = async (req, res, next) => {
     return next(new ApiError('Cannot delete category. It is already used in Subject, Assignment or MarkSheet.', 400));
   }
 
-  category.isActive = false;
-  await category.save();
+  await category.softDelete(req.user.id); // isDeleted + deletedAt + deletedBy, isActive=false
   return ApiResponse.send(res, 200, null, 'Category deleted successfully');
 };

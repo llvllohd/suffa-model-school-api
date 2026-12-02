@@ -3,6 +3,7 @@ const validator = require('validator');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const softDelete = require('../../utils/softDelete.plugin');
 
 // Single source of truth - Must match auth.validator.js phoneSchema transform
 const normalizePhone = (phone) => {
@@ -73,9 +74,13 @@ const userSchema = new mongoose.Schema(
   },
 );
 
-userSchema.index({ email: 1 }, { unique: true, partialFilterExpression: { isActive: true } });
-userSchema.index({ phone: 1 }, { unique: true, partialFilterExpression: { isActive: true } });
-userSchema.index({ role: 1, isActive: 1 });
+// Soft delete: isDeleted / deletedAt / deletedBy + default query scope
+userSchema.plugin(softDelete);
+
+// Inactive users keep their email / phone reserved; deleted users free them
+userSchema.index({ email: 1 }, { unique: true, partialFilterExpression: { isDeleted: false } });
+userSchema.index({ phone: 1 }, { unique: true, partialFilterExpression: { isDeleted: false } });
+userSchema.index({ role: 1, isDeleted: 1, isActive: 1 });
 userSchema.index({ createdAt: -1 });
 
 // Normalize phone before save

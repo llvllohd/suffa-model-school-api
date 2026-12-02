@@ -182,8 +182,7 @@ exports.deleteSubjectAllocation = async (req, res, next) => {
     return next(new ApiError('Cannot delete Allocation - Monthly Assignments already exist for this Allocation', 409));
   }
 
-  allocation.isActive = false;
-  await allocation.save();
+  await allocation.softDelete(req.user.id); // isDeleted + deletedAt + deletedBy, isActive=false
   return ApiResponse.send(res, 200, null, 'Allocation deleted successfully');
 };
 

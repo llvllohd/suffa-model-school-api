@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const softDelete = require('../../utils/softDelete.plugin');
 
 const subjectSchema = new mongoose.Schema(
   {
@@ -41,8 +42,10 @@ const subjectSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-// Same as Category / Class - Partial + Case-insensitive - Only active names unique, deleted can be reused
+subjectSchema.plugin(softDelete);
+
+// Same as Category / Class - Partial + Case-insensitive - Only non-deleted names unique, deleted can be reused
 // Example: English == english, a deleted English can be recreated
-subjectSchema.index({ name: 1 }, { unique: true, partialFilterExpression: { isActive: true }, collation: { locale: 'en', strength: 2 } });
+subjectSchema.index({ name: 1 }, { unique: true, partialFilterExpression: { isDeleted: false }, collation: { locale: 'en', strength: 2 } });
 
 module.exports = mongoose.model('Subject', subjectSchema);

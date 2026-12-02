@@ -11,14 +11,12 @@ const {
   verifyOtp,
   resetPasswordWithOtp,
 } = require('@/modules/auth/auth.controller');
-const { updatePassword } = require('@/modules/users/user.controller');
 const {
   loginSchema,
   forgotPasswordSchema,
   forgotPasswordOtpSchema,
   resetPasswordParamsSchema,
   resetPasswordSchema,
-  updatePasswordSchema,
   verifyOtpSchema,
   resetPasswordWithOtpSchema,
 } = require('@/modules/auth/auth.validator');
@@ -29,7 +27,6 @@ const asyncHandlerMiddleware = require('@/middlewares/asyncHandler.middleware');
 
 router.post('/login', authLimiter, validate(loginSchema), asyncHandlerMiddleware(loginUser));
 router.post('/forgot-password', forgotPasswordLimiter, validate(forgotPasswordSchema), asyncHandlerMiddleware(forgotPassword));
-router.put('/password/update', isAuthenticatedUser, validate(updatePasswordSchema), asyncHandlerMiddleware(updatePassword));
 router.post('/forgot-password/otp', forgotPasswordLimiter, validate(forgotPasswordOtpSchema), asyncHandlerMiddleware(forgotPasswordOtp));
 router.post('/verify-otp', authLimiter, validate(verifyOtpSchema), asyncHandlerMiddleware(verifyOtp));
 router.post('/password/reset/otp', resetPasswordLimiter, validate(resetPasswordWithOtpSchema), asyncHandlerMiddleware(resetPasswordWithOtp));

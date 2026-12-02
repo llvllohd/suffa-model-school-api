@@ -89,23 +89,6 @@ const resetPasswordWithOtpSchema = z
     path: ['confirmPassword'],
   });
 
-// --- UPDATE PASSWORD - Logged In User ---
-const updatePasswordSchema = z
-  .object({
-    oldPassword: reqString('Old password is required', 'Old password must be a string').min(1, 'Old password is required'),
-    newPassword: passwordSchema,
-    confirmPassword: reqString('Confirm password is required', 'Confirm password must be a string'),
-  })
-  .strict()
-  .refine((data) => data.newPassword !== data.oldPassword, {
-    message: 'New password cannot be same as old password',
-    path: ['newPassword'],
-  })
-  .refine((data) => data.newPassword === data.confirmPassword, {
-    message: 'Passwords do not match',
-    path: ['confirmPassword'],
-  });
-
 module.exports = {
   loginSchema,
   forgotPasswordSchema,
@@ -114,5 +97,4 @@ module.exports = {
   resetPasswordSchema,
   verifyOtpSchema,
   resetPasswordWithOtpSchema,
-  updatePasswordSchema,
 };

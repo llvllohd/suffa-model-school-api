@@ -39,7 +39,7 @@ const populateAllocation = (query) =>
     .populate('sectionIds', 'name')
     .populate({
       path: 'mainTeacherId',
-      populate: { path: 'userId', select: 'name email phone role avatar isActive' },
+      populate: { path: 'userId', select: 'name email phone role avatar isActive', options: { withDeleted: true } },
     });
 
 const getFormattedAllocationById = async (id) => {

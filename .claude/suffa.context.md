@@ -2,7 +2,7 @@
 
 Single source of truth for the **suffa-model-school-api** repo: what the system does (roles, permissions, data model, business rules, flows) and how the backend is built (auth, conventions, endpoint reference).
 
-Frontend build spec (separate repo, written so an AI agent can generate and run the whole app): [suffa.frontend.md](suffa.frontend.md).
+Frontend-facing reference for mounted API endpoints, requests, validation, and responses: [suffa.api.md](suffa.api.md).
 
 Where the original design and the code disagreed, this file follows the **code** (see [§16](#16-spec-vs-code-differences)).
 
@@ -79,8 +79,11 @@ Permission checks use `role` from the JWT, never the `teachers`/`students` table
 
 **Create/Delete rules**
 - Create `users` + profile atomically (single transaction). No orphan users.
-- Never hard-delete users or profiles. Deactivate via `users.isActive = false`; old marks and attendance stay linked.
-- Teacher/student active status is `users.isActive` only (no flag on profiles).
+- Never hard-delete users or profiles. Old marks and attendance stay linked.
+- **Two separate states** for teachers/students (both live on `users`, never on the profile):
+  - **Inactive** — `users.isActive = false`, set/cleared by admin via `PATCH /teachers|students/:id/status`. Still listed for admin (`?status=`), cannot log in, sessions are invalidated, email/phone/roll number stay reserved. Reversible.
+  - **Deleted** — `users.isDeleted = true` (+ `deletedAt`, `deletedBy`), set by `DELETE`. Hidden from every list/detail/login, email/phone/roll number are freed, history keeps their name. Admin can bring them back with `POST /teachers|students/:id/restore` (they return **inactive**).
+- Deleting always also sets `isActive = false`, so `isActive` checks (auth, allocations, attendance, dashboard) never need to know about `isDeleted`.
 
 **Login security:** after `LOGIN_MAX_ATTEMPTS` (5) failed logins the account locks for `LOGIN_LOCK_MINUTES` (15). Password reset works by emailed link or OTP (both expire in `PASSWORD_EXPIRE` / `OTP_EXPIRE`, default 10 min).
 
@@ -142,13 +145,13 @@ Marks are filled against the **Monthly Assignment**, never the Allocation. Shari
 
 All collections keep `_id` + Mongoose timestamps. Model names: `User`, `Teacher`, `Student`, `Class`, `Section`, `Subject`, `Category`, `SubjectAllocation`, `SubjectAssignment`, `MarkSheet`, `StudentAttendance`, `TeacherAttendance`. Every ref to users is `'User'` (there is no `Auth` model).
 
-**users** — `name`(2–50), `phone`(unique, login), `email`(unique, lowercase), `password`(bcrypt, `select:false`), `avatar{public_id,url}`, `role`(`admin|teacher|student`, default `student`), `isActive`, `lastLogin`, `loginAttempts`, `lockUntil`, `resetPasswordToken/Expire`, `resetPasswordOtp/OtpExpire` (hashed SHA-256), `refreshTokenVersion`(default 0). Unique indexes on phone and email are **partial on `isActive: true`**, so a deactivated user's phone/email can be reused.
+**users** — `name`(2–50), `phone`(unique, login), `email`(unique, lowercase), `password`(bcrypt, `select:false`), `avatar{public_id,url}`, `role`(`admin|teacher|student`, default `student`), `isActive`, `lastLogin`, `loginAttempts`, `lockUntil`, `resetPasswordToken/Expire`, `resetPasswordOtp/OtpExpire` (hashed SHA-256), `refreshTokenVersion`(default 0). Soft-delete fields (shared plugin, §7): `isDeleted`(default false), `deletedAt`, `deletedBy`(→User). Unique indexes on phone and email are **partial on `isDeleted: false`**: a deleted user's phone/email can be reused, an inactive user's cannot.
 
 **teachers** — `userId`(unique), `qualification`, `dateOfBirth`, `gender`(`Male|Female`), `address`.
 
 **students** — `userId`(unique), `classId`, `sectionId`, `rollNumber`, `admissionNumber`, `dateOfBirth`, `gender`, `address`, `guardianName`, `guardianPhone`.
 
-**classes** — `name`, `description`, `isActive`. **sections** — `classId`, `name`, `isActive`. **categories** — `name`, `isActive`. Names are unique among active records (case-insensitive collation); sections unique per `classId + name`.
+**classes** — `name`, `description`, `isActive`. **sections** — `classId`, `name`, `isActive`. **categories** — `name`, `isActive`. All also carry the soft-delete fields (`isDeleted`, `deletedAt`, `deletedBy`). Names are unique among non-deleted records (case-insensitive collation; partial index on `isDeleted: false`); sections unique per `classId + name`.
 
 **subjects** — `name`, `defaultCategories[{ categoryId, maxMarks, order }]`, `isActive`.
 
@@ -162,6 +165,8 @@ All collections keep `_id` + Mongoose timestamps. Model names: `User`, `Teacher`
 
 **teacherAttendance** — `date`(unique, `"YYYY-MM-DD"`), `takenByAdminId`(→User), `records[{ teacherId, status, reason }]`, `totalPresent`, `totalAbsent`.
 
+**Field scope:** `isActive` and the shared soft-delete fields (`isDeleted`, `deletedAt`, `deletedBy`) are present on `User`, `Class`, `Section`, `Category`, `Subject`, `SubjectAllocation`, and `SubjectAssignment`. `Teacher` and `Student` profile documents do not have these fields; the linked `User` carries the status/deletion state. `MarkSheet`, `StudentAttendance`, and `TeacherAttendance` have neither `isActive` nor soft-delete fields.
+
 **Attendance statuses:** only `Present` and `Absent` (capitalized). No separate "Leave"; leave is `Absent` with a `reason` (optional, ≤200 chars). Default is Present — the teacher/admin only taps absentees.
 
 ---
@@ -170,16 +175,23 @@ All collections keep `_id` + Mongoose timestamps. Model names: `User`, `Teacher`
 
 Never hard-delete master data — it would break old marks, attendance and report cards.
 
-| Collection | `isActive`? | Delete behavior |
-|------------|:-----------:|-----------------|
-| users | ✅ | Deactivate = remove teacher/student |
+Industry-standard split: **status** (`isActive`, reversible) is separate from **soft delete** (`isDeleted`, `deletedAt`, `deletedBy`, restorable). Soft delete is one shared Mongoose plugin, `utils/softDelete.plugin.js`:
+- adds the three fields, `doc.softDelete(userId)` (also sets `isActive = false`) and `doc.restore()` (leaves `isActive = false`);
+- **default query scope**: `find`, `findOne`, `findOneAndUpdate`, `countDocuments`, `distinct`, `updateOne/Many` and `aggregate` skip deleted rows automatically (`isDeleted: { $ne: true }`);
+- opt in to deleted rows with `.setOptions({ withDeleted: true })`, or `options: { withDeleted: true }` inside a `populate`. **History views use this** (mark sheets, attendance, progress reports, allocation/assignment teachers) so a deleted teacher/student's name still shows on old records.
+
+| Collection | Soft delete plugin | Delete behavior |
+|------------|:------------------:|-----------------|
+| users | ✅ | Teacher/student delete = `softDelete`; separate inactive state via `/status`; `/restore` |
 | classes, sections, subjects, categories | ✅ | Soft delete; blocked if used |
 | subjectAllocations | ✅ | Blocked if active Monthly Assignments exist |
 | subjectAssignments | ✅ | Soft delete (also clears sharing); **blocked if mark sheets exist** |
-| teachers, students | ❌ | Use `users.isActive` |
+| teachers, students | ❌ | Profiles; state lives on `users` |
 | markSheets, studentAttendance, teacherAttendance | ❌ | History; never deleted |
 
-- Dropdowns for **new** entries filter `isActive: true`. Historical records still show names of deactivated items.
+- Unique indexes are partial on `isDeleted: false`.
+- Dropdowns for **new** entries filter `isActive: true`. Historical records still show names of deleted/deactivated items.
+- Existing databases: run `node seeds/migrate.softDelete.js` once before deploying (backfills the fields — `isActive: false` becomes deleted — and rebuilds the unique indexes).
 - Assignment categories can't change once mark sheets exist.
 
 ---
@@ -277,7 +289,7 @@ HS256, HttpOnly cookies set by `utils/sendToken.js` (options in `cookieOptions.j
 - Link: `POST /auth/forgot-password { email }` → emailed token → `POST /auth/password/reset/:token`.
 - OTP: `POST /auth/forgot-password/otp { email }` → `POST /auth/verify-otp` → `POST /auth/password/reset/otp`.
 - Tokens/OTPs are stored SHA-256 hashed with expiry. Rate limits per 15 min: login/verify 20, forgot 5, reset 5, refresh 30.
-- Change password: `PUT /auth/password/update` or `PATCH /users/me/password` with `{ oldPassword, newPassword, confirmPassword }`.
+- Change password: `PATCH /users/me/password` with `{ oldPassword, newPassword, confirmPassword }`.
 
 There is **no public registration**; admin creates users via `POST /users`. Passwords travel as plaintext over HTTPS (`decryptPassword.middleware` exists but is not wired in).
 
@@ -296,7 +308,7 @@ There is **no public registration**; admin creates users via `POST /users`. Pass
   - `dateOfBirth: null` must be rejected (`new Date(null)` is 1970).
   - The `validator` package is only for `isEmail` inside the User model.
 - **Transactions:** create user + teacher/student profile in one `session.withTransaction`; roll back if either fails.
-- **Soft delete:** set `isActive: false`; check usage first and return 409 with a "deactivate instead" message (see §7). Lists for new entries filter `isActive: true`.
+- **Soft delete:** call `doc.softDelete(req.user.id)` (never set `isActive = false` by hand); check usage first and return 409 with a "deactivate instead" message (see §7). Deleted rows are hidden by the plugin's default scope; lists for new entries also filter `isActive: true`. History populates use `options: { withDeleted: true }`. Active-user counts must use `userId?.isActive === true` (a deleted user populates as `null`).
 - **Pagination:** `utils/paginate.js`; `page` (default 1), `limit` (default 10–20, max 100).
 - **Logging:** pino via `utils/logger.js`; no `console.log` in request paths (seed scripts excepted). Each request carries `req.id`.
 - **Route order:** declare static routes (`/my`, `/summary`, `/class`, `/bulk`) **before** `/:id`.
@@ -308,7 +320,7 @@ There is **no public registration**; admin creates users via `POST /users`. Pass
 Base `/api/v1`; `GET /health` is unprefixed. All routes need `isAuthenticatedUser` except the public auth routes.
 
 ### Auth (`/auth`)
-Public: `POST /login`, `/forgot-password`, `/forgot-password/otp`, `/verify-otp`, `/password/reset/otp`, `/password/reset/:token`, `/refresh-token`. Logged-in: `POST /logout`, `PUT /password/update`.
+Public: `POST /login`, `/forgot-password`, `/forgot-password/otp`, `/verify-otp`, `/password/reset/otp`, `/password/reset/:token`, `/refresh-token`. Logged-in: `POST /logout`, `PATCH /users/me/password`.
 
 ### Users (`/users`)
 | Route | Roles | Body / notes |
@@ -321,9 +333,12 @@ Public: `POST /login`, `/forgot-password`, `/forgot-password/otp`, `/verify-otp`
 `GET /`, `GET /:id` → admin, teacher. `POST /`, `PATCH /:id`, `DELETE /:id` → admin. `GET /sections` accepts `?classId=`. Subject create/update takes `defaultCategories: [{ categoryId, maxMarks, order }]`.
 
 ### People (`/teachers`, `/students`)
-- `GET /teachers` admin, teacher · `GET /teachers/:id` admin, teacher · `PATCH`/`DELETE /teachers/:id` admin.
-- `GET /students` admin, teacher (`?classId=&sectionId=`) · `GET /students/:id` admin, teacher, student(own) · `PATCH`/`DELETE /students/:id` admin.
-- `DELETE` deactivates the user.
+- `GET /teachers` admin, teacher (`?status=active|inactive|all&page=&limit=`, default `all`; **teachers always get active only**) · `GET /teachers/:id` admin (active or inactive), teacher (own, active) · `PATCH /teachers/:id` admin (inactive allowed).
+- `GET /students` admin, teacher (`?classId=&sectionId=&status=&page=&limit=`, same status rule) · `GET /students/:id` admin, teacher, student(own) · `PATCH /students/:id` admin.
+- `PATCH /teachers/:id/status`, `PATCH /students/:id/status` admin — body `{ isActive: boolean }`. Deactivate also invalidates the user's sessions. Reversible. 404 if deleted.
+- `DELETE /teachers/:id`, `DELETE /students/:id` admin — **soft delete** (`isDeleted`, `deletedAt`, `deletedBy`; works for active and inactive). Hidden everywhere afterwards; sessions invalidated.
+- `POST /teachers/:id/restore`, `POST /students/:id/restore` admin — restores a deleted one as **inactive** (reactivate via `/status`). 409 if its email/phone (or student roll/admission number) was taken meanwhile; 400 if not deleted.
+- Deleted teachers/students never appear in lists or detail (404); they still resolve by name inside old marks, attendance, allocations and assignments.
 
 ### Allocations (`/subject-allocations`)
 `POST /`, `PATCH /:id`, `DELETE /:id` admin · `GET /`, `GET /:id` admin, teacher. Body: `subjectId, classId, sectionIds[], semesters[], mainTeacherId`. Responses embed `subject: { _id, name }` only.

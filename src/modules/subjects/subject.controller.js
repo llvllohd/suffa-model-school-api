@@ -123,7 +123,6 @@ exports.deleteSubject = async (req, res, next) => {
     return next(new ApiError('Cannot delete Subject - It is already used in an active Allocation', 409));
   }
 
-  subject.isActive = false;
-  await subject.save();
+  await subject.softDelete(req.user.id); // isDeleted + deletedAt + deletedBy, isActive=false
   return ApiResponse.send(res, 200, null, 'Subject deleted successfully');
 };

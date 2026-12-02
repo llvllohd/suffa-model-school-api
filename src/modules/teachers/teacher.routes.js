@@ -1,14 +1,14 @@
 const express = require('express');
 const router = express.Router();
 
-const { getTeachers, getTeacherById, updateTeacher, deleteTeacher } = require('./teacher.controller');
-const { updateTeacherSchema, teacherParamsSchema } = require('./teacher.validator');
+const { getTeachers, getTeacherById, updateTeacher, updateTeacherStatus, deleteTeacher, restoreTeacher } = require('./teacher.controller');
+const { updateTeacherSchema, teacherParamsSchema, teacherQuerySchema, teacherStatusSchema } = require('./teacher.validator');
 const { validate } = require('@/middlewares/validate.middleware');
 const { isAuthenticatedUser, authorizeRoles } = require('@/middlewares/auth.middleware');
 const asyncHandlerMiddleware = require('@/middlewares/asyncHandler.middleware');
 
-// GET /api/v1/teachers - Admin, Teacher (teachers need the list to share an assignment with a colleague)
-router.get('/', isAuthenticatedUser, authorizeRoles('admin', 'teacher'), asyncHandlerMiddleware(getTeachers));
+// GET /api/v1/teachers?status=active|inactive|all - Admin (all by default), Teacher (active only - needed to share an assignment with a colleague)
+router.get('/', isAuthenticatedUser, authorizeRoles('admin', 'teacher'), validate(teacherQuerySchema, 'query'), asyncHandlerMiddleware(getTeachers));
 
 // GET /api/v1/teachers/:id - Admin, Teacher
 router.get('/:id', isAuthenticatedUser, authorizeRoles('admin', 'teacher'), validate(teacherParamsSchema, 'params'), asyncHandlerMiddleware(getTeacherById));
@@ -23,7 +23,20 @@ router.patch(
   asyncHandlerMiddleware(updateTeacher),
 );
 
-// DELETE /api/v1/teachers/:id - Admin Only
+// PATCH /api/v1/teachers/:id/status - Admin Only - Deactivate / reactivate
+router.patch(
+  '/:id/status',
+  isAuthenticatedUser,
+  authorizeRoles('admin'),
+  validate(teacherParamsSchema, 'params'),
+  validate(teacherStatusSchema),
+  asyncHandlerMiddleware(updateTeacherStatus),
+);
+
+// POST /api/v1/teachers/:id/restore - Admin Only - Restore a soft-deleted teacher
+router.post('/:id/restore', isAuthenticatedUser, authorizeRoles('admin'), validate(teacherParamsSchema, 'params'), asyncHandlerMiddleware(restoreTeacher));
+
+// DELETE /api/v1/teachers/:id - Admin Only - Soft delete
 router.delete('/:id', isAuthenticatedUser, authorizeRoles('admin'), validate(teacherParamsSchema, 'params'), asyncHandlerMiddleware(deleteTeacher));
 
 module.exports = router;

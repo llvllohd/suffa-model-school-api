@@ -14,7 +14,11 @@ const formatTeacherAttendance = (doc) => {
 
 const populateTeacherAttendance = (query) =>
   query
-    .populate('takenByAdminId', 'name email')
-    .populate({ path: 'records.teacherId', populate: { path: 'userId', select: 'name email phone role avatar isActive' } });
+    // Attendance is history - soft-deleted teachers / admin must still show their name (withDeleted)
+    .populate({ path: 'takenByAdminId', select: 'name email', options: { withDeleted: true } })
+    .populate({
+      path: 'records.teacherId',
+      populate: { path: 'userId', select: 'name email phone role avatar isActive', options: { withDeleted: true } },
+    });
 
 module.exports = { formatTeacherAttendance, populateTeacherAttendance };

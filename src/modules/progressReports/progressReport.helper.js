@@ -79,7 +79,8 @@ const populateForReport = (query) =>
     .populate({
       path: 'studentId',
       select: 'rollNumber classId sectionId userId',
-      populate: { path: 'userId', select: 'name phone' },
+      // Report is built from history - a soft-deleted student must still show their name (withDeleted)
+      populate: { path: 'userId', select: 'name phone', options: { withDeleted: true } },
     })
     .populate({ path: 'marks.categoryId', select: 'name' });
 

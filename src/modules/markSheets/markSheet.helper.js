@@ -99,10 +99,14 @@ const populateMarkSheet = (query) =>
     .populate({
       path: 'studentId',
       select: 'rollNumber classId sectionId userId',
-      populate: { path: 'userId', select: 'name phone email' },
+      // Marks are history - a soft-deleted student / teacher must still show their name (withDeleted)
+      populate: { path: 'userId', select: 'name phone email', options: { withDeleted: true } },
     })
     .populate({ path: 'marks.categoryId', select: 'name' })
-    .populate({ path: 'enteredByTeacherId', populate: { path: 'userId', select: 'name email phone role avatar isActive' } });
+    .populate({
+      path: 'enteredByTeacherId',
+      populate: { path: 'userId', select: 'name email phone role avatar isActive', options: { withDeleted: true } },
+    });
 
 const getFormattedMarkSheetById = async (id) => {
   const doc = await populateMarkSheet(MarkSheet.findById(id)).lean();

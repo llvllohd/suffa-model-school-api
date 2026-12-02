@@ -202,9 +202,16 @@ const populateAssignment = (query) =>
       select: 'name',
       match: { isActive: true },
     })
-    .populate({ path: 'mainTeacherId', populate: { path: 'userId', select: 'name email phone role avatar isActive' } })
-    .populate({ path: 'sharedToTeacherId', populate: { path: 'userId', select: 'name email phone role avatar isActive' } })
-    .populate('sharedBy', 'name email phone role');
+    // Assignments keep a snapshot of their teacher - a soft-deleted teacher must still show (withDeleted)
+    .populate({
+      path: 'mainTeacherId',
+      populate: { path: 'userId', select: 'name email phone role avatar isActive', options: { withDeleted: true } },
+    })
+    .populate({
+      path: 'sharedToTeacherId',
+      populate: { path: 'userId', select: 'name email phone role avatar isActive', options: { withDeleted: true } },
+    })
+    .populate({ path: 'sharedBy', select: 'name email phone role', options: { withDeleted: true } });
 
 const getFormattedAssignmentById = async (id) => {
   const assignment = await populateAssignment(SubjectAssignment.findOne({ _id: id, isActive: true })).lean();

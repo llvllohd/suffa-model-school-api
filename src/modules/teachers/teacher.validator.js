@@ -1,4 +1,5 @@
 const { z } = require('zod');
+const { statusQueryField, statusBodySchema } = require('../../utils/userStatus');
 
 const reqString = (requiredMsg, typeMsg) =>
   z.string({
@@ -52,4 +53,13 @@ const teacherParamsSchema = z
   })
   .strict();
 
-module.exports = { updateTeacherSchema, teacherParamsSchema };
+// GET /api/v1/teachers?status=active|inactive|all&page=&limit= - .strict() blocks ?foo=bar
+const teacherQuerySchema = z
+  .object({
+    status: statusQueryField,
+    page: z.coerce.number().int().min(1).default(1).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(10).optional(),
+  })
+  .strict();
+
+module.exports = { updateTeacherSchema, teacherParamsSchema, teacherQuerySchema, teacherStatusSchema: statusBodySchema };

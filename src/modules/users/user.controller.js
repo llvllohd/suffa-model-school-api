@@ -48,7 +48,8 @@ exports.createUser = async (req, res, next) => {
   } = req.body;
 
   // 1. Pre-check - Friendly 409 before transaction
-  const existing = await User.findOne({ $or: [{ email }, { phone }], isActive: true }).select('email phone');
+  // Default scope skips deleted users (their email / phone are free again); inactive users still block.
+  const existing = await User.findOne({ $or: [{ email }, { phone }] }).select('email phone');
   if (existing) {
     if (existing.email === email) return next(new ApiError('Email already exists', 409));
     if (existing.phone === phone) return next(new ApiError('Phone already exists', 409));
@@ -66,9 +67,9 @@ exports.createUser = async (req, res, next) => {
     // Roll number must be unique inside the same Class + same Section
     const rollExists = await StudentProfile.findOne({ classId, sectionId, rollNumber }).lean();
     if (rollExists) {
-      // Roll number of a deleted (User inactive) student can be reused
+      // Roll number of a deleted student can be reused (deleted user -> null). Inactive student still holds it.
       const rollUser = await User.findById(rollExists.userId).lean();
-      if (rollUser && rollUser.isActive !== false) {
+      if (rollUser) {
         return next(new ApiError(`Roll number ${rollNumber} already exists in this section`, 409));
       }
     }
@@ -78,7 +79,7 @@ exports.createUser = async (req, res, next) => {
       const admExists = await StudentProfile.findOne({ admissionNumber }).lean();
       if (admExists) {
         const admUser = await User.findById(admExists.userId).lean();
-        if (admUser && admUser.isActive !== false) {
+        if (admUser) {
           return next(new ApiError('Admission Number already exists', 409));
         }
       }

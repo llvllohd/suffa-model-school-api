@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const softDelete = require('../../utils/softDelete.plugin');
 
 const subjectAssignmentSchema = new mongoose.Schema(
   {
@@ -74,6 +75,8 @@ const subjectAssignmentSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+subjectAssignmentSchema.plugin(softDelete);
+
 subjectAssignmentSchema.index({ mainTeacherId: 1, isActive: 1 });
 subjectAssignmentSchema.index({ sharedToTeacherId: 1, isActive: 1 });
 subjectAssignmentSchema.index({ allocationId: 1, isActive: 1 });
@@ -81,7 +84,7 @@ subjectAssignmentSchema.index({ academicYear: 1, mainTeacherId: 1, isActive: 1 }
 // One Assignment per Allocation + Semester + Calendar Month + Year - Allocation reusable across years
 subjectAssignmentSchema.index(
   { allocationId: 1, semester: 1, calendarMonth: 1, academicYear: 1, isActive: 1 },
-  { unique: true, partialFilterExpression: { isActive: true } },
+  { unique: true, partialFilterExpression: { isDeleted: false } },
 );
 
 module.exports = mongoose.model('SubjectAssignment', subjectAssignmentSchema);

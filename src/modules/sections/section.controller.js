@@ -72,7 +72,6 @@ exports.deleteSection = async (req, res, next) => {
     return next(new ApiError('Cannot delete section. It is already used by students or allocations.', 400));
   }
 
-  section.isActive = false;
-  await section.save();
+  await section.softDelete(req.user.id); // isDeleted + deletedAt + deletedBy, isActive=false
   return ApiResponse.send(res, 200, null, 'Section deleted successfully');
 };

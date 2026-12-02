@@ -1,8 +1,8 @@
 const express = require('express');
 const router = express.Router();
 
-const { getStudents, getStudentById, updateStudent, deleteStudent } = require('./student.controller');
-const { updateStudentSchema, studentParamsSchema, studentQuerySchema } = require('./student.validator');
+const { getStudents, getStudentById, updateStudent, updateStudentStatus, deleteStudent, restoreStudent } = require('./student.controller');
+const { updateStudentSchema, studentParamsSchema, studentQuerySchema, studentStatusSchema } = require('./student.validator');
 const { validate } = require('@/middlewares/validate.middleware');
 const { isAuthenticatedUser, authorizeRoles } = require('@/middlewares/auth.middleware');
 const asyncHandlerMiddleware = require('@/middlewares/asyncHandler.middleware');
@@ -30,7 +30,20 @@ router.patch(
   asyncHandlerMiddleware(updateStudent),
 );
 
-// DELETE /api/v1/students/:id - Admin Only
+// PATCH /api/v1/students/:id/status - Admin Only - Deactivate / reactivate
+router.patch(
+  '/:id/status',
+  isAuthenticatedUser,
+  authorizeRoles('admin'),
+  validate(studentParamsSchema, 'params'),
+  validate(studentStatusSchema),
+  asyncHandlerMiddleware(updateStudentStatus),
+);
+
+// POST /api/v1/students/:id/restore - Admin Only - Restore a soft-deleted student
+router.post('/:id/restore', isAuthenticatedUser, authorizeRoles('admin'), validate(studentParamsSchema, 'params'), asyncHandlerMiddleware(restoreStudent));
+
+// DELETE /api/v1/students/:id - Admin Only - Soft delete
 router.delete('/:id', isAuthenticatedUser, authorizeRoles('admin'), validate(studentParamsSchema, 'params'), asyncHandlerMiddleware(deleteStudent));
 
 module.exports = router;

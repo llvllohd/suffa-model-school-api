@@ -67,7 +67,6 @@ exports.deleteClass = async (req, res, next) => {
     return next(new ApiError('Cannot delete class. It is already used in Section, Student, Allocation or Attendance.', 400));
   }
 
-  classDoc.isActive = false;
-  await classDoc.save();
+  await classDoc.softDelete(req.user.id); // isDeleted + deletedAt + deletedBy, isActive=false
   return ApiResponse.send(res, 200, null, 'Class deleted successfully');
 };

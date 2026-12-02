@@ -8,7 +8,7 @@ Stack: Node.js + Express 4 + MongoDB (Mongoose 8) + **Zod v4** for validation. N
 
 Spec files in the repo root (read before changing models, permissions or business rules):
 - `suffa.context.md` — domain + backend spec. Part A: roles, permission table, data model, allocation/assignment/sharing rules, flows, API contract. Part B: structure, auth flow, conventions, full endpoint/body reference, env. Follows the code where the original design drifted (see its §16).
-- `suffa.frontend.md` — guide for the separate Nuxt 4 PWA that consumes this API.
+- `suffa.api.md` — frontend-facing reference for mounted API endpoints, requests, validation, and responses.
 
 When you change behaviour, models or endpoints, update the matching spec file(s) too.
 
@@ -55,7 +55,7 @@ seeds/
 - Roles (lowercase only): `admin`, `teacher`, `student` (student = parent login; same account).
 - **Central User + Profile pattern**: name/phone/email/password live ONLY in `users`. `teachers` / `students` hold profile fields and link by `userId` (= JWT `id`). Admin has no profile. Never duplicate name/phone/email into profiles; use `populate('userId', 'name phone email')`.
 - Login ID is **phone** (normalized to 10-digit Indian mobile). Email is required + unique but never used for login.
-- Create `users` + profile in ONE Mongoose transaction. Never hard-delete users; set `isActive: false`.
+- Create `users` + profile in ONE Mongoose transaction. Never hard-delete users. **Inactive** (`isActive: false`, via `PATCH /:id/status`, still visible to admin) and **deleted** (`isDeleted: true` + `deletedAt` + `deletedBy`, via `DELETE`, hidden, restorable) are separate states — see Domain Rules.
 - Tokens: access (15m, `JWT_SECRET`, payload `{ id, role }`) in cookie `token`; refresh (7d, `JWT_REFRESH_SECRET`, payload `{ id, role, version }`) in cookie `refreshToken`. HttpOnly, set by `sendToken`. Logout / password change increments `refreshTokenVersion`, invalidating old refresh tokens.
 - Login lockout: `LOGIN_MAX_ATTEMPTS` (5) failures → locked `LOGIN_LOCK_MINUTES` (15).
 - There is **no self-registration**; admin creates users via `POST /users`. Passwords are sent as plaintext over HTTPS.
@@ -68,16 +68,16 @@ All prefixed `/api/v1`. Health check: `GET /health` (unprefixed). Every route ex
 | Group | Routes | Roles |
 |-------|--------|-------|
 | `/auth` | `POST /login`, `/forgot-password`, `/forgot-password/otp`, `/verify-otp`, `/password/reset/otp`, `/password/reset/:token`, `/refresh-token` | public (rate-limited) |
-| `/auth` | `POST /logout`, `PUT /password/update` | any logged-in |
+| `/auth` | `POST /logout` | any logged-in |
 | `/users` | `GET /me`, `PATCH /me/password` | any logged-in |
 | `/users` | `POST /` (creates user + teacher/student profile) | admin |
 | `/categories` `/classes` `/sections` `/subjects` | `GET /`, `GET /:id` | admin, teacher |
 | same | `POST /`, `PATCH /:id`, `DELETE /:id` | admin |
-| `/teachers` | `PATCH /:id`, `DELETE /:id` | admin |
-| `/teachers` | `GET /`, `GET /:id` | admin, teacher |
-| `/students` | `GET /` | admin, teacher |
+| `/teachers` | `PATCH /:id`, `PATCH /:id/status`, `DELETE /:id` (soft), `POST /:id/restore` | admin |
+| `/teachers` | `GET /` (`?status=active\|inactive\|all&page=&limit=`; teachers see active only), `GET /:id` | admin, teacher |
+| `/students` | `GET /` (`?classId=&sectionId=&status=&page=&limit=`; teachers see active only) | admin, teacher |
 | `/students` | `GET /:id` | admin, teacher, student |
-| `/students` | `PATCH /:id`, `DELETE /:id` | admin |
+| `/students` | `PATCH /:id`, `PATCH /:id/status`, `DELETE /:id` (soft), `POST /:id/restore` | admin |
 | `/subject-allocations` | `POST /`, `PATCH /:id`, `DELETE /:id` | admin |
 | `/subject-allocations` | `GET /`, `GET /:id` | admin, teacher |
 | `/subject-assignments` | `POST /`, `GET /`, `GET /:id`, `PATCH /:id`, `POST /:id/share`, `POST /:id/unshare` | admin, teacher (teacher: own only) |
@@ -104,7 +104,10 @@ Declare static paths (`/my`, `/summary`, `/class`, `/bulk`) before `/:id` routes
 - **Sharing** lives on the assignment (`sharedToTeacherId`, `sharedUntil`, `sharedBy`), not the allocation.
 - **MarkSheet**: one doc per student per assignment/month/semester with all category marks in an array; `total`/`totalMax` computed. `month` is `"YYYY-MM"`. Entered via `POST /mark-sheets/bulk` by teacher only. Marks are history — never delete.
 - **Attendance**: one doc per class+section+day (student) or per day (teacher); `date` is a `"YYYY-MM-DD"` string; status `Present`/`Absent` (capitalized), default Present; totals computed.
-- **Soft delete only** for master data (`isActive: false`). Block delete if the record is referenced (allocation with assignments, assignment with mark sheets, etc.) and tell the user to deactivate instead. Dropdown/list queries for new entries filter `isActive: true`.
+- **Soft delete only** via the shared plugin `src/utils/softDelete.plugin.js` (User, categories, classes, sections, subjects, allocations, assignments). Call `doc.softDelete(req.user.id)` — never set `isActive = false` by hand. It sets `isDeleted/deletedAt/deletedBy` and `isActive=false`; `restore()` clears them (stays inactive). Deleted rows are hidden by a default query scope; opt in with `.setOptions({ withDeleted: true })` / populate `options: { withDeleted: true }` — **history views must do this** so old records keep deleted teachers'/students' names. Unique indexes are partial on `isDeleted: false`. Active counts use `userId?.isActive === true`.
+- These fields are not universal: `Teacher`/`Student` profile documents have neither `isActive` nor soft-delete fields; their linked `User` owns that state. `MarkSheet`, `StudentAttendance`, and `TeacherAttendance` have neither. Do not add these fields or filters to those models without a domain requirement.
+- Block delete if the record is referenced (allocation with assignments, assignment with mark sheets, etc.) and tell the user to deactivate instead. Dropdown/list queries for new entries filter `isActive: true`.
+- Existing DBs: run `node seeds/migrate.softDelete.js` once before deploying this change.
 - Assignment categories can't change once mark sheets exist.
 
 ## Key Conventions

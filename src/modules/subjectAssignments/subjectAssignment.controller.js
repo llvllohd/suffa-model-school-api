@@ -204,7 +204,18 @@ exports.deleteSubjectAssignment = async (req, res, next) => {
 
   const deleted = await SubjectAssignment.findOneAndUpdate(
     { _id: req.params.id, isActive: true },
-    { $set: { isActive: false, sharedToTeacherId: null, sharedUntil: null, sharedBy: null } },
+    // Soft delete fields set inline (single atomic update) - same fields the softDelete plugin sets
+    {
+      $set: {
+        isActive: false,
+        isDeleted: true,
+        deletedAt: new Date(),
+        deletedBy: req.user.id,
+        sharedToTeacherId: null,
+        sharedUntil: null,
+        sharedBy: null,
+      },
+    },
     { new: true },
   );
   if (!deleted) return next(new ApiError('Assignment not found', 404));

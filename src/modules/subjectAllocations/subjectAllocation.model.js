@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const softDelete = require('../../utils/softDelete.plugin');
 
 const subjectAllocationSchema = new mongoose.Schema(
   {
@@ -41,6 +42,8 @@ const subjectAllocationSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+subjectAllocationSchema.plugin(softDelete);
 
 // Teacher Dashboard - My Allocations
 subjectAllocationSchema.index({ mainTeacherId: 1, isActive: 1 });

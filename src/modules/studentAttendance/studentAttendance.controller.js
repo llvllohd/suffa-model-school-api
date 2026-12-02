@@ -101,7 +101,8 @@ exports.upsertStudentAttendance = async (req, res, next) => {
   // Partial records = data loss - Full class is required
   // If teacher sends only 5 of 30 students, remaining 25 would be deleted on update
   const allActiveStudents = await Student.find({ classId, sectionId }).populate('userId', 'isActive').lean();
-  const expectedCount = allActiveStudents.filter((s) => s.userId?.isActive !== false).length;
+  // Deleted users populate as null (default scope) - require explicit isActive === true
+  const expectedCount = allActiveStudents.filter((s) => s.userId?.isActive === true).length;
   if (records.length !== expectedCount) {
     throw new ApiError(`Attendance for all ${expectedCount} students is required, got ${records.length}`, 400);
   }

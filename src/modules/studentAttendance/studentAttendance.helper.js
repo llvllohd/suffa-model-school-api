@@ -32,8 +32,12 @@ const populateAttendance = (query) =>
     .populate({
       path: 'records.studentId',
       select: 'rollNumber classId sectionId userId',
-      populate: { path: 'userId', select: 'name phone email' },
+      // Attendance is history - a soft-deleted student / teacher must still show their name (withDeleted)
+      populate: { path: 'userId', select: 'name phone email', options: { withDeleted: true } },
     })
-    .populate({ path: 'takenByTeacherId', populate: { path: 'userId', select: 'name email phone role avatar isActive' } });
+    .populate({
+      path: 'takenByTeacherId',
+      populate: { path: 'userId', select: 'name email phone role avatar isActive', options: { withDeleted: true } },
+    });
 
 module.exports = { getAssignmentForAttendance, formatAttendance, populateAttendance };
