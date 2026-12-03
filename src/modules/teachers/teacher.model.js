@@ -41,5 +41,6 @@ const teacherSchema = new mongoose.Schema(
 );
 
 teacherSchema.index({ userId: 1 }, { unique: true });
+teacherSchema.index({ qualification: 1 });
 
 module.exports = mongoose.model('Teacher', teacherSchema);

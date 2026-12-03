@@ -5,7 +5,6 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const softDelete = require('../../utils/softDelete.plugin');
 
-// Single source of truth - Must match auth.validator.js phoneSchema transform
 const normalizePhone = (phone) => {
   if (!phone) return phone;
   let p = phone.replace(/[\s-]/g, '');
@@ -36,7 +35,11 @@ const userSchema = new mongoose.Schema(
       trim: true,
       validate: {
         validator: function (v) {
-          return validator.isMobilePhone(v, 'en-IN') || /^[6-9]\d{9}$/.test(v) || /^\+91[6-9]\d{9}$/.test(v);
+          return (
+            validator.isMobilePhone(v, 'en-IN') ||
+            /^[6-9]\d{9}$/.test(v) ||
+            /^\+91[6-9]\d{9}$/.test(v)
+          );
         },
         message: 'Please enter a valid Indian phone number',
       },
@@ -74,16 +77,14 @@ const userSchema = new mongoose.Schema(
   },
 );
 
-// Soft delete: isDeleted / deletedAt / deletedBy + default query scope
 userSchema.plugin(softDelete);
 
-// Inactive users keep their email / phone reserved; deleted users free them
 userSchema.index({ email: 1 }, { unique: true, partialFilterExpression: { isDeleted: false } });
 userSchema.index({ phone: 1 }, { unique: true, partialFilterExpression: { isDeleted: false } });
 userSchema.index({ role: 1, isDeleted: 1, isActive: 1 });
 userSchema.index({ createdAt: -1 });
+userSchema.index({ name: 1 });
 
-// Normalize phone before save
 userSchema.pre('save', function (next) {
   if (this.isModified('phone') && this.phone) {
     this.phone = normalizePhone(this.phone);
@@ -91,7 +92,6 @@ userSchema.pre('save', function (next) {
   next();
 });
 
-// Hash password
 userSchema.pre('save', async function (next) {
   if (!this.isModified('password') || !this.password) return next();
   const salt = await bcrypt.genSalt(12);
@@ -99,25 +99,28 @@ userSchema.pre('save', async function (next) {
   next();
 });
 
-// Generate access token - 15m
 userSchema.methods.generateToken = function () {
-  return jwt.sign({ id: this._id, role: this.role }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRATION || '15m', algorithm: 'HS256' });
-};
-
-// Generate refresh token - 7d
-userSchema.methods.generateRefreshToken = function () {
-  return jwt.sign({ id: this._id, role: this.role, version: this.refreshTokenVersion }, process.env.JWT_REFRESH_SECRET, {
-    expiresIn: process.env.JWT_REFRESH_EXPIRATION || '7d',
+  return jwt.sign({ id: this._id, role: this.role }, process.env.JWT_SECRET, {
+    expiresIn: process.env.JWT_EXPIRATION || '15m',
     algorithm: 'HS256',
   });
 };
 
-// Compare password
+userSchema.methods.generateRefreshToken = function () {
+  return jwt.sign(
+    { id: this._id, role: this.role, version: this.refreshTokenVersion },
+    process.env.JWT_REFRESH_SECRET,
+    {
+      expiresIn: process.env.JWT_REFRESH_EXPIRATION || '7d',
+      algorithm: 'HS256',
+    },
+  );
+};
+
 userSchema.methods.comparePassword = function (enteredPassword) {
   return bcrypt.compare(enteredPassword, this.password);
 };
 
-// Generate reset password token
 userSchema.methods.generateResetPasswordToken = function () {
   const resetToken = crypto.randomBytes(32).toString('hex');
   this.resetPasswordToken = crypto.createHash('sha256').update(resetToken).digest('hex');
@@ -125,16 +128,13 @@ userSchema.methods.generateResetPasswordToken = function () {
   return resetToken;
 };
 
-// Check if account is locked
 userSchema.virtual('isLocked').get(function () {
   return !!(this.lockUntil && this.lockUntil > Date.now());
 });
 
-// Increment login attempts
 userSchema.methods.incrementLoginAttempts = async function () {
   const MAX_ATTEMPTS = parseInt(process.env.LOGIN_MAX_ATTEMPTS, 10) || 5;
   const LOCK_MINUTES = parseInt(process.env.LOGIN_LOCK_MINUTES, 10) || 15;
-
   if (this.lockUntil && this.lockUntil < Date.now()) {
     this.loginAttempts = 1;
     this.lockUntil = undefined;
@@ -147,7 +147,6 @@ userSchema.methods.incrementLoginAttempts = async function () {
   await this.save();
 };
 
-// Reset login attempts
 userSchema.methods.resetLoginAttempts = async function () {
   this.loginAttempts = 0;
   this.lockUntil = undefined;
@@ -155,7 +154,6 @@ userSchema.methods.resetLoginAttempts = async function () {
   await this.save();
 };
 
-// Generate OTP
 userSchema.methods.generateOTP = function () {
   const otp = crypto.randomInt(100000, 999999).toString();
   this.resetPasswordOtp = crypto.createHash('sha256').update(otp).digest('hex');

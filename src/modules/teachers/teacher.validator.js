@@ -16,7 +16,9 @@ const dobField = z.coerce
   .refine((d) => d <= new Date(), { message: 'Date of birth cannot be in future' })
   .optional();
 
-const genderField = z.enum(['Male', 'Female'], { error: () => 'Gender must be Male or Female' }).optional();
+const genderField = z
+  .enum(['Male', 'Female'], { error: () => 'Gender must be Male or Female' })
+  .optional();
 
 const addressField = reqString('Address is required', 'Address must be a string')
   .trim()
@@ -30,7 +32,6 @@ const qualificationField = reqString('Qualification is required', 'Qualification
   .max(100, 'Qualification cannot exceed 100 characters')
   .optional();
 
-// PATCH - Admin can update name + profile fields only, email / phone / password not allowed here
 const updateTeacherSchema = z
   .object({
     name: nameField.optional(),
@@ -53,13 +54,18 @@ const teacherParamsSchema = z
   })
   .strict();
 
-// GET /api/v1/teachers?status=active|inactive|all&page=&limit= - .strict() blocks ?foo=bar
 const teacherQuerySchema = z
   .object({
     status: statusQueryField,
+    search: z.string().trim().min(1).max(100).optional(),
     page: z.coerce.number().int().min(1).default(1).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(10).optional(),
   })
   .strict();
 
-module.exports = { updateTeacherSchema, teacherParamsSchema, teacherQuerySchema, teacherStatusSchema: statusBodySchema };
+module.exports = {
+  updateTeacherSchema,
+  teacherParamsSchema,
+  teacherQuerySchema,
+  teacherStatusSchema: statusBodySchema,
+};

@@ -4,40 +4,96 @@ const User = require('../users/user.model');
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
 const { userStatusMatch } = require('@/utils/userStatus');
+const { buildTextSearch } = require('@/utils/search');
 const paginate = require('@/utils/paginate');
 const { formatTeacher } = require('./teacher.helper');
+const { generatePassword } = require('@/utils/generatePassword');
 
 const USER_FIELDS = 'name email phone role avatar isActive';
 
-// Teacher with its (non-deleted) User. Deleted users are hidden by the softDelete default scope,
-// so `userId` comes back null for a deleted teacher.
 const loadTeacher = (id) => Teacher.findById(id).populate('userId', USER_FIELDS).lean();
 
-// GET /api/v1/teachers - Admin (active + inactive, ?status= filter), Teacher (active only - colleague picker)
-// Soft-deleted teachers are never listed.
-// Sort: Active first, then name A-Z. isActive lives on User, not Teacher,
-// so paginate() joins Users via $lookup and sorts there. Do NOT pass populate
-// here - $lookup already embeds userId with the same USER_FIELDS.
+// Global counts for the stat cards — NOT affected by search / status / page.
+// Uses the soft-delete scope, so deleted teachers are excluded.
+async function getTeacherCounts() {
+  const teacherUserIds = await Teacher.distinct('userId');
+  if (!teacherUserIds.length) return { total: 0, active: 0, inactive: 0 };
+  const [total, active] = await Promise.all([
+    User.countDocuments({ _id: { $in: teacherUserIds } }),
+    User.countDocuments({ _id: { $in: teacherUserIds }, isActive: true }),
+  ]);
+  return { total, active, inactive: total - active };
+}
+
 exports.getTeachers = async (req, res, next) => {
-  const match = userStatusMatch(req.user.role, req.query.status);
-  const eligibleUsers = await User.find(match).select('_id').lean();
+  const statusMatch = userStatusMatch(req.user.role, req.query.status);
+  const searchFilter = buildTextSearch(['name', 'email', 'phone'], req.query.search);
+
+  let userIds = null;
+
+  if (searchFilter) {
+    const matchedUsers = await User.find({ ...statusMatch, $or: searchFilter.or })
+      .select('_id')
+      .lean();
+
+    const matchedByQualification = await Teacher.find({ qualification: searchFilter.regex })
+      .select('userId')
+      .lean();
+
+    const idMap = new Map();
+    for (const u of matchedUsers) idMap.set(String(u._id), u._id);
+    for (const t of matchedByQualification) {
+      if (t.userId) idMap.set(String(t.userId), t.userId);
+    }
+    userIds = [...idMap.values()];
+
+    if (!userIds.length) {
+      const counts = await getTeacherCounts();
+      return ApiResponse.send(
+        res,
+        200,
+        {
+          teachers: [],
+          pagination: {
+            total: 0,
+            page: Number(req.query.page) || 1,
+            pages: 0,
+            limit: Number(req.query.limit) || 10,
+            hasNextPage: false,
+            hasPrevPage: false,
+          },
+          counts,
+        },
+        'Teachers fetched successfully',
+      );
+    }
+  }
+
+  const eligibleUsers = await User.find({
+    ...statusMatch,
+    ...(userIds ? { _id: { $in: userIds } } : {}),
+  })
+    .select('_id')
+    .lean();
+
   const filter = { userId: { $in: eligibleUsers.map((user) => user._id) } };
 
-  const { data, total, page, pages, limit, hasNextPage, hasPrevPage } = await paginate(
-    Teacher,
-    filter,
-    {
-      page: req.query.page,
-      limit: req.query.limit,
-      join: {
-        from: 'users',
-        localField: 'userId',
-        foreignField: '_id',
-        as: 'userId',
-        select: USER_FIELDS,
-        sort: { 'userId.isActive': -1, 'userId.name': 1 },
-      },
-    },
+  const [{ data, total, page, pages, limit, hasNextPage, hasPrevPage }, counts] = await Promise.all(
+    [
+      paginate(Teacher, filter, {
+        page: req.query.page,
+        limit: req.query.limit,
+        join: {
+          from: 'users',
+          localField: 'userId',
+          foreignField: '_id',
+          as: 'userId',
+          select: USER_FIELDS,
+          sort: { 'userId.isActive': -1, 'userId.name': 1 },
+        },
+      }),
+      getTeacherCounts(),
+    ],
   );
 
   return ApiResponse.send(
@@ -46,25 +102,20 @@ exports.getTeachers = async (req, res, next) => {
     {
       teachers: data.map(formatTeacher),
       pagination: { total, page, pages, limit, hasNextPage, hasPrevPage },
+      counts,
     },
     'Teachers fetched successfully',
   );
 };
 
-// GET /api/v1/teachers/:id - Admin (active or inactive), Teacher (own profile only)
 exports.getTeacherById = async (req, res, next) => {
   const teacher = await loadTeacher(req.params.id);
-
   if (!teacher || !teacher.userId) return next(new ApiError('Teacher not found', 404));
-  // Inactive teachers are only visible to admin.
   if (teacher.userId.isActive === false && req.user.role !== 'admin')
     return next(new ApiError('Teacher not found', 404));
-
-  // A teacher can only view their own profile.
   if (req.user.role === 'teacher' && String(teacher.userId._id) !== String(req.user.id)) {
     return next(new ApiError('Not authorized to view this profile', 403));
   }
-
   return ApiResponse.send(
     res,
     200,
@@ -73,31 +124,20 @@ exports.getTeacherById = async (req, res, next) => {
   );
 };
 
-// PATCH /api/v1/teachers/:id - Admin Only (inactive teachers can be edited, deleted ones cannot)
 exports.updateTeacher = async (req, res, next) => {
   const { name, qualification, dateOfBirth, gender, address } = req.body;
-
   const teacher = await Teacher.findById(req.params.id);
   if (!teacher) return next(new ApiError('Teacher not found', 404));
-
-  // Default scope hides deleted users -> null
   const user = await User.findById(teacher.userId).lean();
   if (!user) return next(new ApiError('Teacher not found', 404));
-
-  // Transaction - Teacher + User must both succeed or both fail.
-  // withTransaction handles commit / abort / retry automatically.
-  // No try / catch needed here - any throw is caught by asyncHandlerMiddleware in the route.
   const session = await mongoose.startSession();
   try {
     await session.withTransaction(async () => {
-      // Update Teacher profile fields.
       if (qualification !== undefined) teacher.qualification = qualification;
       if (dateOfBirth !== undefined) teacher.dateOfBirth = dateOfBirth;
       if (gender !== undefined) teacher.gender = gender;
       if (address !== undefined) teacher.address = address;
       await teacher.save({ session });
-
-      // Name lives on User, not on the Teacher profile.
       if (name !== undefined) {
         await User.findByIdAndUpdate(teacher.userId, { name }, { runValidators: true, session });
       }
@@ -105,8 +145,6 @@ exports.updateTeacher = async (req, res, next) => {
   } finally {
     await session.endSession();
   }
-
-  // Keep the response shape same as list / detail - includes `isActive` via populated User.
   const updated = await loadTeacher(teacher._id);
   return ApiResponse.send(
     res,
@@ -116,23 +154,17 @@ exports.updateTeacher = async (req, res, next) => {
   );
 };
 
-// PATCH /api/v1/teachers/:id/status - Admin Only - Deactivate / reactivate (reversible, NOT a delete)
 exports.updateTeacherStatus = async (req, res, next) => {
   const { isActive } = req.body;
-
   const teacher = await Teacher.findById(req.params.id);
   if (!teacher) return next(new ApiError('Teacher not found', 404));
-
   const user = await User.findById(teacher.userId);
   if (!user) return next(new ApiError('Teacher not found', 404));
-
   if (user.isActive !== isActive) {
     user.isActive = isActive;
-    // Deactivation logs the teacher out everywhere (refresh tokens become invalid).
     if (!isActive) user.refreshTokenVersion = (user.refreshTokenVersion || 0) + 1;
     await user.save();
   }
-
   const updated = await loadTeacher(teacher._id);
   return ApiResponse.send(
     res,
@@ -142,31 +174,47 @@ exports.updateTeacherStatus = async (req, res, next) => {
   );
 };
 
-// DELETE /api/v1/teachers/:id - Soft Delete - Admin Only (works for active and inactive teachers)
+exports.resetTeacherPassword = async (req, res, next) => {
+  const teacher = await Teacher.findById(req.params.id);
+  if (!teacher) return next(new ApiError('Teacher not found', 404));
+  const user = await User.findById(teacher.userId);
+  if (!user) return next(new ApiError('Teacher not found', 404));
+  const tempPassword = generatePassword(user.name);
+  user.password = tempPassword;
+  user.refreshTokenVersion = (user.refreshTokenVersion || 0) + 1;
+  user.loginAttempts = 0;
+  user.lockUntil = undefined;
+  await user.save();
+  const updated = await loadTeacher(teacher._id);
+  return ApiResponse.send(
+    res,
+    200,
+    {
+      teacher: formatTeacher(updated),
+      tempPassword,
+      name: user.name,
+      phone: user.phone,
+    },
+    'Password reset successfully. Share the temporary password with the teacher.',
+  );
+};
+
 exports.deleteTeacher = async (req, res, next) => {
   const teacher = await Teacher.findById(req.params.id);
   if (!teacher) return next(new ApiError('Teacher not found', 404));
-
   const user = await User.findById(teacher.userId);
   if (!user) return next(new ApiError('Teacher not found', 404));
-
-  // Soft delete the User only (isDeleted + deletedAt + deletedBy, isActive=false); keep the Teacher row for history.
-  // Bump refreshTokenVersion in the same save so existing sessions stop working.
   user.refreshTokenVersion = (user.refreshTokenVersion || 0) + 1;
   await user.softDelete(req.user.id);
   return ApiResponse.send(res, 200, null, 'Teacher deleted successfully');
 };
 
-// POST /api/v1/teachers/:id/restore - Admin Only - Bring back a soft-deleted teacher (stays inactive until reactivated)
 exports.restoreTeacher = async (req, res, next) => {
   const teacher = await Teacher.findById(req.params.id);
   if (!teacher) return next(new ApiError('Teacher not found', 404));
-
   const user = await User.findById(teacher.userId).setOptions({ withDeleted: true });
   if (!user) return next(new ApiError('Teacher not found', 404));
   if (!user.isDeleted) return next(new ApiError('Teacher is not deleted', 400));
-
-  // While deleted, the email / phone may have been given to someone else - the unique index would reject the restore.
   const clash = await User.findOne({
     _id: { $ne: user._id },
     $or: [{ email: user.email }, { phone: user.phone }],
@@ -179,9 +227,7 @@ exports.restoreTeacher = async (req, res, next) => {
       new ApiError(`${field} is now used by another user - cannot restore this teacher`, 409),
     );
   }
-
   await user.restore();
-
   const restored = await loadTeacher(teacher._id);
   return ApiResponse.send(
     res,
