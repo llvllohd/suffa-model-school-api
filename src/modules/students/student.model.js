@@ -1,13 +1,5 @@
 const mongoose = require('mongoose');
-
-// Same normalize as user.model.js - Store always as 10-digit
-const normalizePhone = (phone) => {
-  if (!phone) return phone;
-  let p = phone.replace(/[\s-]/g, '');
-  if (p.startsWith('+91')) p = p.slice(3);
-  if (p.startsWith('91') && p.length === 12) p = p.slice(2);
-  return p;
-};
+const { normalizePhone } = require('@/utils/normalizePhone');
 
 const studentSchema = new mongoose.Schema(
   {
@@ -88,5 +80,7 @@ studentSchema.index({ userId: 1 }, { unique: true });
 // A unique index at DB level cannot check User.isActive, so duplicate check is only in controller
 // Same pattern as rollNumber
 studentSchema.index({ admissionNumber: 1 });
+studentSchema.index({ guardianName: 1 });
+studentSchema.index({ guardianPhone: 1 });
 
 module.exports = mongoose.model('Student', studentSchema);

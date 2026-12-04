@@ -4,14 +4,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const softDelete = require('../../utils/softDelete.plugin');
-
-const normalizePhone = (phone) => {
-  if (!phone) return phone;
-  let p = phone.replace(/[\s-]/g, '');
-  if (p.startsWith('+91')) p = p.slice(3);
-  if (p.startsWith('91') && p.length === 12) p = p.slice(2);
-  return p;
-};
+const { normalizePhone } = require('@/utils/normalizePhone');
 
 const userSchema = new mongoose.Schema(
   {

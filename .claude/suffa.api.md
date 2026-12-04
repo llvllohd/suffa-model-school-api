@@ -31,6 +31,8 @@ This file documents the API currently mounted by `src/app.js`. It is the fronten
 | `PATCH /users/me/password` | Any authenticated role | Body `{ oldPassword, newPassword }`. Both strings; new password 6–128 chars and must differ from old. **No `confirmPassword` field.** | `200`, `{ user }`, refresh tokens invalidated and auth cookies reissued. |
 | `POST /users` | Admin | See role-specific create-user fields below. | `201`, `{ user }`, containing the created account and profile. |
 
+Forgot-password link and OTP flows are role-agnostic and can be used by active student accounts. Admins can also reset a student's password through `POST /students/:id/reset-password` (see Students). Signed-in students can change their own password through `PATCH /users/me/password`.
+
 ### User response shape
 
 `user` is a sanitized merged identity. Common fields: `{ _id, name, email, phone, role, avatar, isActive, profileId? }`. `avatar` is the URL or `null`. `profileId` is the Teacher/Student profile ID and is absent for admins. Teacher profile fields may include `qualification`, `dateOfBirth`, `gender`, `address`; student profile fields may include `rollNumber`, `admissionNumber`, `guardianName`, `guardianPhone`, `dateOfBirth`, `gender`, `address`, `class: {_id,name}`, and `section: {_id,name}`. Undefined profile fields are omitted. Passwords and security/token fields are never returned.
@@ -108,27 +110,33 @@ Subject shape: `{ _id, name, isActive, defaultCategories: [{ categoryId, maxMark
 
 | Method and path | Access | Request and validation | Success response |
 |---|---|---|---|
-| `GET /teachers?status=&page=&limit=` | Admin, Teacher | `status` enum optional; `page` integer ≥1; `limit` integer 1–100. Unknown query keys rejected. | `200`, `{ teachers: [teacher], pagination }`. |
+| `GET /teachers?status=&search=&page=&limit=` | Admin, Teacher | `status` enum optional; optional trimmed `search` string (1–100 chars); `page` integer ≥1; `limit` 1–100. Unknown query keys rejected. | `200`, `{ teachers: [teacher], pagination, counts: { total, active, inactive } }`. |
 | `GET /teachers/:id` | Admin, Teacher | ObjectId param. Teacher callers can view only their own active profile. | `200`, `{ teacher }`. |
 | `PATCH /teachers/:id` | Admin | `{ name?, qualification?, dateOfBirth?, gender?, address? }`; at least one field. Name 2–50, qualification 1–100, date not future, gender `Male|Female`, address 1–500. Email, phone, password, and status are not accepted. | `200`, `{ teacher }`. |
 | `PATCH /teachers/:id/status` | Admin | `{ isActive: boolean }` only. | `200`, `{ teacher }`. Deactivation invalidates sessions; activation is reversible. |
+| `POST /teachers/:id/reset-password` | Admin | ObjectId param; no body. | `200`, `{ teacher, tempPassword, name, phone }`; generates a temporary password and invalidates existing sessions. Share the returned password securely; it is returned only in this response. |
 | `DELETE /teachers/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes linked User, invalidates sessions, retains Teacher profile for historical references. |
 | `POST /teachers/:id/restore` | Admin | ObjectId param; no body. | `200`, `{ teacher }`; restored account stays inactive. 409 if email/phone was reused; 400 if not deleted. |
 
 Teacher shape: `{ _id /*Teacher profile ID*/, qualification?, dateOfBirth?, gender?, address?, user: { _id, name, email, phone, role, avatar, isActive }, ... }`. In this endpoint, populated `user.avatar` is the avatar object when set (not the merged-user URL value).
 
+`search` matches linked User name, email, or phone, and Teacher qualification. `counts` reflects all non-deleted teachers, independent of `search`, `status`, and pagination.
+
 ### Students
 
 | Method and path | Access | Request and validation | Success response |
 |---|---|---|---|
-| `GET /students?classId=&sectionId=&status=&page=&limit=` | Admin, Teacher | Optional ObjectId `classId`, `sectionId`; optional status enum; page integer ≥1; limit 1–100. Unknown query keys rejected. | `200`, `{ students: [student], pagination }`. |
+| `GET /students?classId=&sectionId=&status=&search=&page=&limit=` | Admin, Teacher | Optional ObjectId `classId`, `sectionId`; optional status enum; optional trimmed `search` string (1–100 chars); page integer ≥1; limit 1–100. Unknown query keys rejected. | `200`, `{ students: [student], pagination, counts: { total, active, inactive } }`. |
 | `GET /students/:id` | Admin, Teacher, Student | ObjectId param. Student caller can view own profile only; non-admin callers cannot view inactive profiles. | `200`, `{ student }`. |
 | `PATCH /students/:id` | Admin | At least one of `{ name?, classId?, sectionId?, rollNumber?, admissionNumber?, dateOfBirth?, gender?, address?, guardianName?, guardianPhone? }`. IDs ObjectIds; roll integer ≥1; dates not future; gender `Male|Female`; phone 10 digits. Email/phone/password/status are not accepted. | `200`, `{ student }`. Section must belong to class; duplicate roll/admission identifiers conflict. |
 | `PATCH /students/:id/status` | Admin | `{ isActive: boolean }` only. | `200`, `{ student }`. Deactivation invalidates sessions; activation is reversible. |
+| `POST /students/:id/reset-password` | Admin | ObjectId param; no body. | `200`, `{ student, tempPassword, name, phone }`; generates a temporary password, invalidates existing sessions, and clears login lockout. Share the password securely; it is returned only in this response. |
 | `DELETE /students/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes linked User, invalidates sessions, retains Student profile for history. |
 | `POST /students/:id/restore` | Admin | ObjectId param; no body. | `200`, `{ student }`; restored account stays inactive. 409 if email, phone, roll number, or admission number was reused; 400 if not deleted. |
 
 Student shape: `{ _id /*Student profile ID*/, rollNumber, admissionNumber?, guardianName?, guardianPhone?, dateOfBirth?, gender?, address?, user: { _id, name, phone, role, avatar, isActive }, class: {_id,name}, section: {_id,name}, ... }`.
+
+`search` matches linked User name, email, or phone, and Student guardian name, guardian phone, admission number, or numeric roll number. Class and section filters apply to the returned students. `counts` reflects all non-deleted students within those class/section filters, independent of `search` and `status`.
 
 ## Subject allocations
 

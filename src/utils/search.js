@@ -20,7 +20,7 @@ const buildTextSearch = (fields, search) => {
     }
     return { [field]: regex };
   });
-  return { regex, or };
+  return { regex, or, phoneDigits };
 };
 
 module.exports = { escapeRegex, normalizePhoneQuery, buildTextSearch };

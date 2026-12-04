@@ -26,7 +26,9 @@ const dobField = z.coerce
   .refine((d) => d <= new Date(), { message: 'Date of birth cannot be in future' })
   .optional();
 
-const genderField = z.enum(['Male', 'Female'], { error: () => 'Gender must be Male or Female' }).optional();
+const genderField = z
+  .enum(['Male', 'Female'], { error: () => 'Gender must be Male or Female' })
+  .optional();
 
 const addressField = reqString('Address is required', 'Address must be a string')
   .trim()
@@ -34,13 +36,14 @@ const addressField = reqString('Address is required', 'Address must be a string'
   .max(500, 'Address cannot exceed 500 characters')
   .optional();
 
-// GET /api/v1/students?classId=&sectionId= - Both optional, .strict() blocks ?foo=bar
+// GET /api/v1/students?classId=&sectionId=&search= - Both optional, .strict() blocks ?foo=bar
 // ?status=active|inactive|all - admin only effect (teachers always get active students)
 const studentQuerySchema = z
   .object({
     classId: objectIdField('Class').optional(),
     sectionId: objectIdField('Section').optional(),
     status: statusQueryField,
+    search: z.string().trim().min(1).max(100).optional(),
     page: z.coerce.number().int().min(1).default(1).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(10).optional(),
   })
@@ -57,11 +60,19 @@ const updateStudentSchema = z
       .int('Roll Number must be a whole number')
       .min(1, 'Roll Number must be at least 1')
       .optional(),
-    admissionNumber: reqString('Admission Number is required', 'Admission Number must be a string').trim().min(1).max(20).optional(),
+    admissionNumber: reqString('Admission Number is required', 'Admission Number must be a string')
+      .trim()
+      .min(1)
+      .max(20)
+      .optional(),
     dateOfBirth: dobField,
     gender: genderField,
     address: addressField,
-    guardianName: reqString('Guardian Name is required', 'Guardian Name must be a string').trim().min(2).max(50).optional(),
+    guardianName: reqString('Guardian Name is required', 'Guardian Name must be a string')
+      .trim()
+      .min(2)
+      .max(50)
+      .optional(),
     guardianPhone: phoneField.optional(),
   })
   .strict()
@@ -78,4 +89,9 @@ const studentParamsSchema = z
   })
   .strict();
 
-module.exports = { updateStudentSchema, studentParamsSchema, studentQuerySchema, studentStatusSchema: statusBodySchema };
+module.exports = {
+  updateStudentSchema,
+  studentParamsSchema,
+  studentQuerySchema,
+  studentStatusSchema: statusBodySchema,
+};
