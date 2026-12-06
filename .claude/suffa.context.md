@@ -386,6 +386,7 @@ JWT_SECRET JWT_EXPIRATION COOKIE_EXPIRATION                       # cookie in mi
 JWT_REFRESH_SECRET JWT_REFRESH_EXPIRATION COOKIE_REFRESH_EXPIRATION   # cookie in days
 PASSWORD_ENCRYPTION_KEY PASSWORD_EXPIRE OTP_EXPIRE                # expiries in minutes
 LOGIN_LOCK_MINUTES LOGIN_MAX_ATTEMPTS
+ADMIN_SEED_PHONE ADMIN_SEED_EMAIL ADMIN_SEED_PASSWORD
 CLOUDINARY_NAME CLOUDINARY_API_KEY CLOUDINARY_API_SECRET CLOUDINARY_FOLDER_NAME
 CLOUDINARY_IMAGE_WIDTH CLOUDINARY_IMAGE_HEIGHT CLOUDINARY_BANNER_WIDTH CLOUDINARY_BANNER_HEIGHT
 SMTP_MAIL BREVO_API_KEY
@@ -397,7 +398,7 @@ For cross-site cookies in production, CORS origins must match the deployed front
 npm install
 npm run dev        # nodemon src/server.js -e js hbs
 npm start
-npm run seed:dev   # DESTRUCTIVE: wipes users/categories/subjects/classes/sections;
+npm run seed:dev   # DESTRUCTIVE: wipes users/profiles/attendance/marks/allocations/master data;
                    # seeds admin 9988776655 / Admin@123, demo teacher 8888888888 / Teacher@123,
                    # categories (Words/Reading/Writing), subjects (English, Maths), Classes 1-3 with sections A, B
 npm run seed:prod

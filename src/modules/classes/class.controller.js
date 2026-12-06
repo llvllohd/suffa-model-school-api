@@ -5,6 +5,7 @@ const SubjectAllocation = require('../subjectAllocations/subjectAllocation.model
 const StudentAttendance = require('../studentAttendance/studentAttendance.model');
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
+const { attachSectionCounts, getActiveClassById } = require('./class.helper');
 
 // POST /api/v1/classes - Admin Only
 exports.createClass = async (req, res, next) => {
@@ -17,14 +18,21 @@ exports.createClass = async (req, res, next) => {
 // GET /api/v1/classes - All logged-in users
 exports.getClasses = async (req, res, next) => {
   // Numeric-aware sort - "1, 2, ... 10" - Without this, "10" comes before "2" (string sort)
-  const classes = await ClassModel.find({ isActive: true }).collation({ locale: 'en', numericOrdering: true }).sort({ name: 1 }).lean();
+  const classes = await ClassModel.find({ isActive: true })
+    .collation({ locale: 'en', numericOrdering: true })
+    .sort({ name: 1 })
+    .lean();
+
+  // ✅ OPTIMISED: sectionCount helper se — 1 $group query, saari classes ke liye
+  await attachSectionCounts(classes);
+
   return ApiResponse.send(res, 200, { classes }, 'Classes fetched successfully');
 };
 
 // GET /api/v1/classes/:id
 exports.getClassById = async (req, res, next) => {
-  const classDoc = await ClassModel.findById(req.params.id).lean();
-  if (!classDoc || !classDoc.isActive) {
+  const classDoc = await getActiveClassById(req.params.id);
+  if (!classDoc) {
     return next(new ApiError('Class not found', 404));
   }
   return ApiResponse.send(res, 200, { class: classDoc }, 'Class fetched successfully');
@@ -64,7 +72,12 @@ exports.deleteClass = async (req, res, next) => {
   ]);
 
   if (usedInSection || usedInStudent || usedInAllocation || usedInAttendance) {
-    return next(new ApiError('Cannot delete class. It is already used in Section, Student, Allocation or Attendance.', 400));
+    return next(
+      new ApiError(
+        'Cannot delete class. It is already used in Section, Student, Allocation or Attendance.',
+        400,
+      ),
+    );
   }
 
   await classDoc.softDelete(req.user.id); // isDeleted + deletedAt + deletedBy, isActive=false

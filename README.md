@@ -46,11 +46,13 @@ npm start                # production
 Seed data:
 
 ```bash
-npm run seed:dev   # WARNING: wipes users, categories, subjects, classes, sections
+npm run seed:dev   # WARNING: wipes users, profiles, attendance, marks, allocations and master data
 npm run seed:prod
 ```
 
-The dev seed creates an admin: phone `9988776655`, password `Admin@123`. Change it outside local development.
+The dev seed creates an admin (`9988776655` / `Admin@123`) and a demo teacher (`8888888888` / `Teacher@123`). Change these outside local development.
+
+The prod seed is additive and safe to run repeatedly. Its admin defaults can be overridden with `ADMIN_SEED_PHONE`, `ADMIN_SEED_EMAIL`, and `ADMIN_SEED_PASSWORD`.
 
 ### Environment variables
 

@@ -58,25 +58,25 @@ For these resources, list/detail responses include active records only. Create/u
 
 | Method and path | Access | Request and validation | Success response |
 |---|---|---|---|
-| `GET /classes` | Admin, Teacher | No query. | `200`, `{ classes: [class] }`, sorted by numeric-aware name. |
+| `GET /classes` | Admin, Teacher | No query. | `200`, `{ classes: [class] }`, sorted by numeric-aware name. Each list item includes `sectionCount`. |
 | `GET /classes/:id` | Admin, Teacher | `id` must be ObjectId. | `200`, `{ class }`. |
 | `POST /classes` | Admin | `{ name, description? }`; name 1–50 chars; description ≤200 chars (empty string clears). | `201`, `{ class }`. |
 | `PATCH /classes/:id` | Admin | `{ name?, description? }`; at least one field. | `200`, `{ class }`. |
 | `DELETE /classes/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes. Fails with HTTP 400 if referenced by a section, student, allocation, or attendance. |
 
-Class shape: `{ _id, name, description, isActive, ... }`.
+Class shape: `{ _id, name, description, isActive, sectionCount, ... }`. `sectionCount` is included in `GET /classes` and is the number of active sections for that class; it is not populated on create/update/detail responses.
 
 ### Sections
 
 | Method and path | Access | Request and validation | Success response |
 |---|---|---|---|
-| `GET /sections?classId=` | Admin, Teacher | Optional `classId` ObjectId; no other query keys. | `200`, `{ sections: [section] }`. |
+| `GET /sections?classId=` | Admin, Teacher | Optional `classId` ObjectId; no other query keys. | `200`, `{ sections: [section] }`. Each list item includes `studentCount`. |
 | `GET /sections/:id` | Admin, Teacher | ObjectId param. | `200`, `{ section }`. |
 | `POST /sections` | Admin | `{ classId, name }`; class ObjectId, name 1–20 chars; class must be active. | `201`, `{ section }`. |
 | `PATCH /sections/:id` | Admin | `{ name, classId? }`; `name` is required (1–20 chars), optional class ObjectId. | `200`, `{ section }`. |
 | `DELETE /sections/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes. Fails with HTTP 400 if referenced by a student or active allocation. |
 
-Section shape: `{ _id, classId, name, isActive, ... }`; list/detail may return `classId` as an ID, while populated contexts may return `{_id,name}`.
+Section shape: `{ _id, classId, name, isActive, studentCount, ... }`; list/detail may return `classId` as an ID, while populated contexts may return `{_id,name}`. `studentCount` is included in `GET /sections` and counts students assigned to that section; it is not populated on create/update/detail responses.
 
 ### Categories
 
