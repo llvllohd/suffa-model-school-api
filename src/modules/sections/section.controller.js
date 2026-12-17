@@ -5,6 +5,7 @@ const SubjectAllocation = require('../subjectAllocations/subjectAllocation.model
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
 const { attachStudentCounts, getActiveSectionById } = require('./section.helper');
+const { isUsedInAttendanceAssignments } = require('../teachers/teacher.helper');
 
 // POST /api/v1/sections - Admin Only
 exports.createSection = async (req, res, next) => {
@@ -67,9 +68,13 @@ exports.deleteSection = async (req, res, next) => {
     sectionIds: section._id,
     isActive: true,
   });
-  if (usedInStudent || usedInAllocation) {
+  const usedInTeacherAssignment = await isUsedInAttendanceAssignments({ sectionId: section._id });
+  if (usedInStudent || usedInAllocation || usedInTeacherAssignment) {
     return next(
-      new ApiError('Cannot delete section. It is already used by students or allocations.', 400),
+      new ApiError(
+        'Cannot delete section. It is already used by students, allocations or a teacher attendance assignment.',
+        400,
+      ),
     );
   }
 

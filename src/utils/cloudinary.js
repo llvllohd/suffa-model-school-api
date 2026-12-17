@@ -6,12 +6,12 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
-const uploadToCloudinary = (filePath, folder = 'halls') => {
+const uploadToCloudinary = (filePath, folder = 'profiles') => {
   return cloudinary.uploader.upload(filePath, {
     folder: `${process.env.CLOUDINARY_FOLDER_NAME}/${folder}`,
     resource_type: 'image',
     transformation: [
-      { width: 1920, crop: 'limit' }, // max Full HD, keeps aspect ratio
+      { width: 1920, crop: 'limit' },
       { quality: 'auto', fetch_format: 'auto' },
     ],
   });

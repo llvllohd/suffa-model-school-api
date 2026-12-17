@@ -1,5 +1,6 @@
 const Subject = require('./subject.model');
 const SubjectAllocation = require('../subjectAllocations/subjectAllocation.model');
+const Lesson = require('../lessons/lesson.model');
 const Category = require('../categories/category.model');
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
@@ -45,10 +46,15 @@ const validateAndNormalizeCategories = async (defaultCategories) => {
 
 // POST /api/v1/subjects - Admin Only
 exports.createSubject = async (req, res, next) => {
-  const { name, defaultCategories } = req.body; // Whitelist
+  const { name, displayName, code, defaultCategories } = req.body;
   const normalized = await validateAndNormalizeCategories(defaultCategories);
   // No duplicate check - Model index throws 11000 -> errorHandler -> 409
-  const subject = await Subject.create({ name, defaultCategories: normalized ?? [] });
+  const subject = await Subject.create({
+    name,
+    ...(displayName !== undefined ? { displayName } : {}),
+    ...(code !== undefined ? { code } : {}),
+    defaultCategories: normalized ?? [],
+  });
   return ApiResponse.send(res, 201, { subject }, 'Subject created successfully');
 };
 
@@ -94,12 +100,14 @@ exports.getSubjectById = async (req, res, next) => {
 
 // PATCH /api/v1/subjects/:id - Admin Only
 exports.updateSubject = async (req, res, next) => {
-  const { name, defaultCategories } = req.body; // isActive NOT allowed here
+  const { name, displayName, code, defaultCategories } = req.body; // isActive NOT allowed here
   const subject = await Subject.findOne({ _id: req.params.id, isActive: true });
   if (!subject) return next(new ApiError('Subject not found', 404));
 
   // Only update what was sent
   if (name !== undefined) subject.name = name;
+  if (displayName !== undefined) subject.displayName = displayName;
+  if (code !== undefined) subject.code = code;
   if (defaultCategories !== undefined) {
     const normalized = await validateAndNormalizeCategories(defaultCategories);
     subject.defaultCategories = normalized ?? [];
@@ -121,6 +129,11 @@ exports.deleteSubject = async (req, res, next) => {
   const usedInAllocation = await SubjectAllocation.exists({ subjectId: subject._id, isActive: true });
   if (usedInAllocation) {
     return next(new ApiError('Cannot delete Subject - It is already used in an active Allocation', 409));
+  }
+
+  const usedInLesson = await Lesson.exists({ subjectId: subject._id, isActive: true });
+  if (usedInLesson) {
+    return next(new ApiError('Cannot delete Subject - It is already used in a Lesson', 409));
   }
 
   await subject.softDelete(req.user.id); // isDeleted + deletedAt + deletedBy, isActive=false

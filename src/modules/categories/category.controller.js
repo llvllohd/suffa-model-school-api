@@ -2,14 +2,19 @@ const Category = require('./category.model');
 const Subject = require('../subjects/subject.model');
 const SubjectAssignment = require('../subjectAssignments/subjectAssignment.model');
 const MarkSheet = require('../markSheets/markSheet.model');
+const Lesson = require('../lessons/lesson.model');
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
 
 // POST /api/v1/categories - Admin Only
 exports.createCategory = async (req, res, next) => {
-  const { name } = req.body; // Whitelist - Model has only name + isActive
+  const { name, fullForm, type } = req.body;
   // No duplicate check - Model index throws 11000 -> errorHandler -> 409
-  const category = await Category.create({ name });
+  const category = await Category.create({
+    name,
+    ...(fullForm !== undefined ? { fullForm } : {}),
+    ...(type !== undefined ? { type } : {}),
+  });
   return ApiResponse.send(res, 201, { category }, 'Category created successfully');
 };
 
@@ -30,11 +35,29 @@ exports.getCategoryById = async (req, res, next) => {
 
 // PATCH /api/v1/categories/:id - Admin Only
 exports.updateCategory = async (req, res, next) => {
-  const { name } = req.body; // isActive NOT allowed here
+  const { name, fullForm, type } = req.body; // isActive NOT allowed here
   const category = await Category.findOne({ _id: req.params.id, isActive: true });
   if (!category) return next(new ApiError('Category not found', 404));
 
-  category.name = name;
+  if (category.type === 'time' && type === 'marks') {
+    const lessonUsesTimeCategory = await Lesson.exists({
+      isActive: true,
+      categories: {
+        $elemMatch: {
+          categoryId: category._id,
+          type: 'time',
+          'timeGuide.0': { $exists: true },
+        },
+      },
+    });
+    if (lessonUsesTimeCategory) {
+      return next(new ApiError('Cannot change category type while a Lesson uses time data', 409));
+    }
+  }
+
+  if (name !== undefined) category.name = name;
+  if (fullForm !== undefined) category.fullForm = fullForm;
+  if (type !== undefined) category.type = type;
   await category.save(); // runValidators via save, duplicate -> 11000 -> 409
   return ApiResponse.send(res, 200, { category }, 'Category updated successfully');
 };
@@ -53,17 +76,18 @@ exports.deleteCategory = async (req, res, next) => {
   //    so deleting a default category would corrupt past Assignments too.
   // 2. Assignment overrides / removed - categoriesOverride.categoryId, removedCategoryIds
   // 3. MarkSheet - marks.categoryId (entered marks reference this category)
-  const [usedInSubject, usedInAssignment, usedInMarkSheet] = await Promise.all([
+  const [usedInSubject, usedInAssignment, usedInMarkSheet, usedInLesson] = await Promise.all([
     Subject.findOne({ 'defaultCategories.categoryId': category._id, isActive: true }).lean(),
     SubjectAssignment.findOne({
       isActive: true,
       $or: [{ 'categoriesOverride.categoryId': category._id }, { removedCategoryIds: category._id }],
     }).lean(),
     MarkSheet.findOne({ 'marks.categoryId': category._id }).lean(),
+    Lesson.findOne({ 'categories.categoryId': category._id, isActive: true }).lean(),
   ]);
 
-  if (usedInSubject || usedInAssignment || usedInMarkSheet) {
-    return next(new ApiError('Cannot delete category. It is already used in Subject, Assignment or MarkSheet.', 400));
+  if (usedInSubject || usedInAssignment || usedInMarkSheet || usedInLesson) {
+    return next(new ApiError('Cannot delete category. It is already used in Subject, Assignment, MarkSheet or Lesson.', 400));
   }
 
   await category.softDelete(req.user.id); // isDeleted + deletedAt + deletedBy, isActive=false

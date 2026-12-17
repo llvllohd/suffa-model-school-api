@@ -3,6 +3,7 @@ const router = express.Router();
 
 const {
   getTeachers,
+  getMyAttendanceClasses,
   getTeacherById,
   updateTeacher,
   updateTeacherStatus,
@@ -27,6 +28,14 @@ router.get(
   authorizeRoles('admin', 'teacher'),
   validate(teacherQuerySchema, 'query'),
   asyncHandlerMiddleware(getTeachers),
+);
+
+// GET /api/v1/teachers/me/attendance-classes - Teacher only. Must be declared before /:id
+router.get(
+  '/me/attendance-classes',
+  isAuthenticatedUser,
+  authorizeRoles('teacher'),
+  asyncHandlerMiddleware(getMyAttendanceClasses),
 );
 
 // GET /api/v1/teachers/:id - Admin, Teacher

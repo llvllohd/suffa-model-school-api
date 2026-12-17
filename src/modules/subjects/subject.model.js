@@ -10,6 +10,17 @@ const subjectSchema = new mongoose.Schema(
       minlength: [2, 'Subject name must be at least 2 characters'],
       maxlength: [50, 'Subject name cannot exceed 50 characters'],
     },
+    displayName: {
+      type: String,
+      trim: true,
+      minlength: [2, 'Display name must be at least 2 characters'],
+      maxlength: [50, 'Display name cannot exceed 50 characters'],
+    },
+    code: {
+      type: String,
+      trim: true,
+      maxlength: [30, 'Subject code cannot exceed 30 characters'],
+    },
     defaultCategories: {
       type: [
         {

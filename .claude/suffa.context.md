@@ -55,7 +55,7 @@ School management system for one school: students, teachers, subject teaching as
 | Fill marks | ❌ | ✅ | ❌ |
 | View marks | ✅ all | ✅ own classes | ✅ own only |
 | Take student attendance | ❌ | ✅ | ❌ |
-| View student attendance | ✅ all | ✅ own classes | ✅ own only |
+| View student attendance | ✅ all | ✅ assigned class-sections | ✅ own only |
 | Take teacher attendance | ✅ | ❌ | ❌ |
 | View teacher attendance | ✅ all | ✅ own only | ❌ |
 | View progress report | ✅ | ✅ own classes | ✅ own only |
@@ -143,21 +143,31 @@ Marks are filled against the **Monthly Assignment**, never the Allocation. Shari
 
 ## 6. Data Model
 
-All collections keep `_id` + Mongoose timestamps. Model names: `User`, `Teacher`, `Student`, `Class`, `Section`, `Subject`, `Category`, `SubjectAllocation`, `SubjectAssignment`, `MarkSheet`, `StudentAttendance`, `TeacherAttendance`. Every ref to users is `'User'` (there is no `Auth` model).
+All collections keep `_id` + Mongoose timestamps. Model names: `User`, `Teacher`, `Student`, `Class`, `Section`, `Subject`, `Category`, `SubjectAllocation`, `SubjectAssignment`, `Lesson`, `MarkSheet`, `StudentAttendance`, `TeacherAttendance`. Every ref to users is `'User'` (there is no `Auth` model).
 
 **users** — `name`(2–50), `phone`(unique, login), `email`(unique, lowercase), `password`(bcrypt, `select:false`), `avatar{public_id,url}`, `role`(`admin|teacher|student`, default `student`), `isActive`, `lastLogin`, `loginAttempts`, `lockUntil`, `resetPasswordToken/Expire`, `resetPasswordOtp/OtpExpire` (hashed SHA-256), `refreshTokenVersion`(default 0). Soft-delete fields (shared plugin, §7): `isDeleted`(default false), `deletedAt`, `deletedBy`(→User). Unique indexes on phone and email are **partial on `isDeleted: false`**: a deleted user's phone/email can be reused, an inactive user's cannot.
 
-**teachers** — `userId`(unique), `qualification`, `dateOfBirth`, `gender`(`Male|Female`), `address`.
+**teachers** — `userId`(unique), `qualification`, `dateOfBirth`, `gender`(`Male|Female`), `address`, `attendanceAssignments[{ classId, sectionId, isClassTeacher }]` (admin-set; the only source of student-attendance access, independent of SubjectAllocation).
 
 **students** — `userId`(unique), `classId`, `sectionId`, `rollNumber`, `admissionNumber`, `dateOfBirth`, `gender`, `address`, `guardianName`, `guardianPhone`.
 
-**classes** — `name`, `description`, `isActive`. **sections** — `classId`, `name`, `isActive`. **categories** — `name`, `isActive`. All also carry the soft-delete fields (`isDeleted`, `deletedAt`, `deletedBy`). Names are unique among non-deleted records (case-insensitive collation; partial index on `isDeleted: false`); sections unique per `classId + name`.
+**classes** — `name`, `description`, `isActive`. **sections** — `classId`, `name`, `isActive`. **categories** — `name`, `fullForm`, `type`(`time|marks`, default `marks`), `isActive`. All also carry the soft-delete fields (`isDeleted`, `deletedAt`, `deletedBy`). Names are unique among non-deleted records (case-insensitive collation; partial index on `isDeleted: false`); sections unique per `classId + name`.
 
-**subjects** — `name`, `defaultCategories[{ categoryId, maxMarks, order }]`, `isActive`.
+**subjects** — `name`, `displayName`, `code`, `defaultCategories[{ categoryId, maxMarks, order }]`, `isActive`.
 
 **subjectAllocations** — `subjectId`, `classId`, `sectionIds[]`(≥1), `semesters[]`(1|2, default `[1,2]`), `mainTeacherId`, `isActive`.
 
 **subjectAssignments** — `allocationId`, `semester`(1|2), `calendarMonth`(1–12), `academicYear`, `mainTeacherId`(snapshot), `sharedToTeacherId`, `sharedUntil`, `sharedBy`(→User), `categoriesOverride[{categoryId,maxMarks,order}]`, `removedCategoryIds[]`, `status`(`pending|completed`), `isActive`. Unique on allocation + semester + month + year.
+
+**lessons** — `subjectId`, `name`, `shortName`, `order`(1–6), `semester`(1|2), `categories[{ categoryId, name, maxMarks, type, timeGuide[{ marks, maxTime }] }]`, `totalMax`, `isActive`. Category names/types and time guides are lesson snapshots. Unique on `subjectId + semester + order` among non-deleted Lessons.
+
+**lessonEntries** — `studentId`, `classId`, `sectionId`, `subjectId`, `lessonId`, `semester`, dynamic `entries[{marks,time,date}]` keyed by category ID, `total`, `status`(`done|pending|not_started`), `updatedBy`. Unique on `lessonId + studentId`.
+
+**Lesson monthly reports** — read-only. They use LessonEntries for active Lessons in the semester selected by the report month, and the existing StudentAttendance records for the same month. Until an explicit month-to-Lesson mapping exists, January-June is mapped to Semester 1 and July-December to Semester 2.
+
+**FA/SA semester calculations** — read-only. FA1 = Lessons 1–2 scaled to 10, FA2 = Lessons 3–4 scaled to 10, SA1 = Lessons 5–6 scaled to 30. Each group returns `null` if a Lesson has no completed entry or `total` is `null`. Aggregate is `null` if any group is `null`; otherwise Aggregate = FA1 + FA2 + SA1, maximum 50.
+
+**semesterReports** — `studentId`, `classId`, `sectionId`, `semester`(1|2), `remarks`, `achievements`, `status`(`draft|final`). One stored row per student+semester; FA/SA values are computed and never stored.
 
 **markSheets** — `assignmentId`, `studentId`, `classId`, `sectionId`, `semester`, `monthKey`(`"YYYY-MM"`), `enteredByTeacherId`, `enteredAt`, `marks[{ categoryId, obtainedMarks, maxMarks }]`, `total`, `totalMax`. One doc per student, all categories inside. Unique on `assignmentId + studentId + monthKey + semester`; index `studentId + monthKey` for reports. `maxMarks` is a snapshot from the assignment — clients never send it.
 
@@ -165,7 +175,7 @@ All collections keep `_id` + Mongoose timestamps. Model names: `User`, `Teacher`
 
 **teacherAttendance** — `date`(unique, `"YYYY-MM-DD"`), `takenByAdminId`(→User), `records[{ teacherId, status, reason }]`, `totalPresent`, `totalAbsent`.
 
-**Field scope:** `isActive` and the shared soft-delete fields (`isDeleted`, `deletedAt`, `deletedBy`) are present on `User`, `Class`, `Section`, `Category`, `Subject`, `SubjectAllocation`, and `SubjectAssignment`. `Teacher` and `Student` profile documents do not have these fields; the linked `User` carries the status/deletion state. `MarkSheet`, `StudentAttendance`, and `TeacherAttendance` have neither `isActive` nor soft-delete fields.
+**Field scope:** `isActive` and the shared soft-delete fields (`isDeleted`, `deletedAt`, `deletedBy`) are present on `User`, `Class`, `Section`, `Category`, `Subject`, `SubjectAllocation`, `SubjectAssignment`, and `Lesson`. `Teacher` and `Student` profile documents do not have these fields; the linked `User` carries the status/deletion state. `LessonEntry`, `MarkSheet`, `StudentAttendance`, and `TeacherAttendance` have neither `isActive` nor soft-delete fields.
 
 **Attendance statuses:** only `Present` and `Absent` (capitalized). No separate "Leave"; leave is `Absent` with a `reason` (optional, ≤200 chars). Default is Present — the teacher/admin only taps absentees.
 
@@ -213,7 +223,7 @@ Short leave = share the Monthly Assignment. Long leave = admin changes the alloc
 
 **Teacher — marks entry:** log in → dashboard shows *My Assignments* and *Shared With Me* → open an assignment (students + effective categories) → fill marks for all students → one bulk call. 30 students = 30 documents (not 90).
 
-**Teacher — student attendance:** from an assignment open *Attendance* for a date → all students default Present → tap Absent with optional reason (quick picks: Sick, Family trip, or typed) → save → one document for the class-section for that day.
+**Teacher — student attendance:** call `GET /teachers/me/attendance-classes`, pick a class-section, open *Attendance* for a date → all students default Present → tap Absent with optional reason (quick picks: Sick, Family trip, or typed) → save → one document for the class-section for that day.
 
 **Admin — teacher attendance:** dashboard → *Teacher Attendance – Today* → all teachers default Present, mark absentees with optional reason → save → one document for the whole school for that day. The admin can then share the absent teacher's assignments. Teachers can only *view* their own attendance (e.g. "Present 22/25 – 88%, Absent 3").
 
@@ -250,13 +260,12 @@ Short leave = share the Monthly Assignment. Long leave = admin changes the alloc
 src/
 ├── app.js  server.js
 ├── config/db.js
-├── middlewares/   asyncHandler, auth, decryptPassword (unused), error, httpLogger,
+├── middlewares/   asyncHandler, auth, error, httpLogger,
 │                  rateLimiter, requestId, validate
 ├── modules/<name>/  <name>.model.js · .validator.js · .controller.js · .routes.js · (.helper.js)
 │   auth users categories classes sections subjects teachers students
 │   subjectAllocations subjectAssignments markSheets progressReports
 │   studentAttendance teacherAttendance dashboard
-│   upload  ← legacy, NOT mounted
 ├── utils/   apiError apiResponse sanitize paginate logger cloudinary checkMagicBytes
 │            cookieOptions sendToken sendEmail sendOtp
 └── views/   email.hbs otp.hbs
@@ -291,7 +300,7 @@ HS256, HttpOnly cookies set by `utils/sendToken.js` (options in `cookieOptions.j
 - Tokens/OTPs are stored SHA-256 hashed with expiry. Rate limits per 15 min: login/verify 20, forgot 5, reset 5, refresh 30.
 - Change password: `PATCH /users/me/password` with `{ oldPassword, newPassword, confirmPassword }`.
 
-There is **no public registration**; admin creates users via `POST /users`. Passwords travel as plaintext over HTTPS (`decryptPassword.middleware` exists but is not wired in).
+There is **no public registration**; admin creates users via `POST /users`. Passwords travel as plaintext over HTTPS.
 
 ---
 
@@ -335,6 +344,7 @@ Public: `POST /login`, `/forgot-password`, `/forgot-password/otp`, `/verify-otp`
 ### People (`/teachers`, `/students`)
 - `GET /teachers` admin, teacher (`?status=active|inactive|all&page=&limit=`, default `all`; **teachers always get active only**) · `GET /teachers/:id` admin (active or inactive), teacher (own, active) · `PATCH /teachers/:id` admin (inactive allowed).
 - `GET /students` admin, teacher (`?classId=&sectionId=&status=&page=&limit=`, same status rule) · `GET /students/:id` admin, teacher, student(own) · `PATCH /students/:id` admin.
+- `GET /teachers/me/attendance-classes` teacher — the signed-in teacher's attendance class-sections. `PATCH /teachers/:id` also takes `attendanceAssignments: [{ classId, sectionId, isClassTeacher? }]` (replaces the list).
 - `PATCH /teachers/:id/status`, `PATCH /students/:id/status` admin — body `{ isActive: boolean }`. Deactivate also invalidates the user's sessions. Reversible. 404 if deleted.
 - `DELETE /teachers/:id`, `DELETE /students/:id` admin — **soft delete** (`isDeleted`, `deletedAt`, `deletedBy`; works for active and inactive). Hidden everywhere afterwards; sessions invalidated.
 - `POST /teachers/:id/restore`, `POST /students/:id/restore` admin — restores a deleted one as **inactive** (reactivate via `/status`). 409 if its email/phone (or student roll/admission number) was taken meanwhile; 400 if not deleted.
@@ -364,8 +374,8 @@ Public: `POST /login`, `/forgot-password`, `/forgot-password/otp`, `/verify-otp`
 - `GET /class?classId=…&sectionId=…&monthKey=YYYY-MM` (+ `page`, `limit`) — admin, teacher.
 
 ### Student attendance (`/student-attendance`)
-- `POST /` (teacher): `{ assignmentId, date: "YYYY-MM-DD", records: [{ studentId, status: "Present"|"Absent", reason? }] }`. Upserts one document per class-section/day; students must belong to the assignment's allocation sections; shared teachers allowed while the share is valid.
-- `GET /` (admin, teacher): `classId, sectionId, date, monthKey, page, limit`. `GET /:id` (admin, teacher).
+- `POST /` (teacher): `{ classId, sectionId, date: "YYYY-MM-DD", records: [{ studentId, status: "Present"|"Absent", reason? }] }`. Upserts one document per class-section/day; all active students of that class-section are required. Authorized only if the teacher's `attendanceAssignments` contains that class+section (no SubjectAllocation/Assignment check).
+- `GET /` (admin, teacher): `classId, sectionId, date, monthKey, page, limit`. `GET /:id` (admin, teacher). Teachers need a matching attendance assignment for list, detail and summary.
 - `GET /summary` (admin, teacher, student) · `GET /my?monthKey=` (student).
 
 ### Teacher attendance (`/teacher-attendance`)
@@ -407,7 +417,6 @@ npm run seed:prod
 **Status:** all modules (auth, users, master data, teachers, students, allocations, assignments + sharing, mark sheets, progress reports, both attendance modules, dashboards) are built. The frontend is in a separate repo.
 
 **Known gaps**
-- `src/modules/upload` (Cloudinary upload) is legacy from another project: not mounted, wrong roles, `express-fileupload` not installed. Rewrite for avatars or delete.
 - `API_KEY` and `PASSWORD_ENCRYPTION_KEY` are declared but nothing enforces them.
 - No automated tests, no lint script.
 - Seeds create no students or allocations; use `POST /users` and the allocation endpoints.
@@ -428,5 +437,5 @@ The original design doc differed from the implementation in these places; the co
 | Refresh endpoint | `/auth/refresh` | `POST /auth/refresh-token` |
 | User unique indexes | plain unique | unique on phone/email **only among active users** |
 | Class/section/subject/category names | unique | unique among active records, case-insensitive |
-| Student attendance POST | class + section in body | `assignmentId` + `date` + `records`; class/section derived from the assignment/students |
+| Student attendance POST | `assignmentId` + `date` + `records` | `classId` + `sectionId` + `date` + `records`; access via teacher `attendanceAssignments` |
 | Register | – | no public register; admin creates users via `POST /users` |

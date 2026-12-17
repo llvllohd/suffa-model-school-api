@@ -24,6 +24,7 @@ const models = [
   require('../src/modules/subjects/subject.model'),
   require('../src/modules/subjectAllocations/subjectAllocation.model'),
   require('../src/modules/subjectAssignments/subjectAssignment.model'),
+  require('../src/modules/lessons/lesson.model'),
 ];
 
 const migrate = async () => {

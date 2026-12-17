@@ -18,6 +18,17 @@ const nameField = reqString('Subject name is required', 'Subject name must be a 
   .min(2, 'Subject name must be at least 2 characters')
   .max(50, 'Subject name cannot exceed 50 characters');
 
+const displayNameField = reqString('Display name must be a string', 'Display name must be a string')
+  .trim()
+  .min(2, 'Display name must be at least 2 characters')
+  .max(50, 'Display name cannot exceed 50 characters')
+  .optional();
+
+const codeField = reqString('Subject code must be a string', 'Subject code must be a string')
+  .trim()
+  .max(30, 'Subject code cannot exceed 30 characters')
+  .optional();
+
 const defaultCategoryItem = z
   .object({
     categoryId: objectIdField('Category id'),
@@ -36,13 +47,22 @@ const defaultCategoryItem = z
 
 const defaultCategoriesField = z.array(defaultCategoryItem).max(20, 'Cannot have more than 20 categories').optional();
 
-const createSubjectSchema = z.object({ name: nameField, defaultCategories: defaultCategoriesField }).strict();
+const createSubjectSchema = z
+  .object({
+    name: nameField,
+    displayName: displayNameField,
+    code: codeField,
+    defaultCategories: defaultCategoriesField,
+  })
+  .strict();
 
 // PATCH - Both optional, but at least 1 required
 // { "name": "English" } - valid | { "defaultCategories": [...] } - valid | { "defaultCategories": [] } - valid, Clear all | {} - invalid
 const updateSubjectSchema = z
   .object({
     name: nameField.optional(),
+    displayName: displayNameField,
+    code: codeField,
     defaultCategories: defaultCategoriesField,
   })
   .strict()

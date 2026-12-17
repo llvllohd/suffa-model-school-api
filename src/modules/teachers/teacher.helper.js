@@ -38,8 +38,30 @@ const getTeacherIdFromUser = async (userId, session = null) => {
   return teacher._id;
 };
 
+// True if this teacher (Teacher._id) is assigned to take attendance for class + section.
+const hasAttendanceAssignment = async (teacherId, classId, sectionId) => {
+  const found = await Teacher.exists({
+    _id: teacherId,
+    attendanceAssignments: { $elemMatch: { classId, sectionId } },
+  });
+  return !!found;
+};
+
+// Delete guard - is this class or section still in an active teacher's attendanceAssignments?
+// Pass { classId } or { sectionId }. Deleted/inactive teachers do not block (their User is hidden / inactive).
+const isUsedInAttendanceAssignments = async ({ classId, sectionId }) => {
+  const field = classId ? 'classId' : 'sectionId';
+  const teachers = await Teacher.find({ attendanceAssignments: { $elemMatch: { [field]: classId || sectionId } } })
+    .select('userId')
+    .populate('userId', 'isActive')
+    .lean();
+  return teachers.some((t) => t.userId?.isActive === true);
+};
+
 module.exports = {
   formatTeacher,
   getActiveTeacherById,
   getTeacherIdFromUser,
+  hasAttendanceAssignment,
+  isUsedInAttendanceAssignments,
 };

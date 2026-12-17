@@ -32,6 +32,36 @@ const qualificationField = reqString('Qualification is required', 'Qualification
   .max(100, 'Qualification cannot exceed 100 characters')
   .optional();
 
+const objectIdField = (label) =>
+  reqString(`${label} is required`, `${label} must be a string`)
+    .trim()
+    .regex(/^[0-9a-fA-F]{24}$/, `${label} is invalid`);
+
+// Replaces the teacher's whole list. Empty array clears all assignments.
+const attendanceAssignmentsField = z
+  .array(
+    z
+      .object({
+        classId: objectIdField('Class id'),
+        sectionId: objectIdField('Section id'),
+        isClassTeacher: z.boolean({ error: 'isClassTeacher must be a boolean' }).optional().default(false),
+      })
+      .strict(),
+    { error: 'attendanceAssignments must be an array' },
+  )
+  .max(50, 'Too many attendance assignments')
+  .superRefine((items, ctx) => {
+    const seen = new Set();
+    items.forEach((item, index) => {
+      const key = `${item.classId}:${item.sectionId}`;
+      if (seen.has(key)) {
+        ctx.addIssue({ code: 'custom', path: [index], message: 'Duplicate class and section in attendanceAssignments' });
+      }
+      seen.add(key);
+    });
+  })
+  .optional();
+
 const updateTeacherSchema = z
   .object({
     name: nameField.optional(),
@@ -39,6 +69,7 @@ const updateTeacherSchema = z
     dateOfBirth: dobField,
     gender: genderField,
     address: addressField,
+    attendanceAssignments: attendanceAssignmentsField,
   })
   .strict()
   .refine((data) => Object.keys(data).length > 0, {

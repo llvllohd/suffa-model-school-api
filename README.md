@@ -205,7 +205,6 @@ suffa.api.md         # Frontend-facing reference for mounted API endpoints
 
 ## Notes
 
-- `src/modules/upload` is leftover code from an earlier project and is not mounted.
 - `API_KEY` and `PASSWORD_ENCRYPTION_KEY` are defined in `.env.example` but not currently enforced by any middleware.
 - No test or lint scripts are configured yet.
 

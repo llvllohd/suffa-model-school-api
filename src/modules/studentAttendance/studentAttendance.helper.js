@@ -1,15 +1,4 @@
-const SubjectAssignment = require('../subjectAssignments/subjectAssignment.model');
-const ApiError = require('@/utils/apiError');
 const { formatTeacher } = require('../teachers/teacher.helper');
-
-// Get assignment + allocation for attendance - classId/sectionId come from Allocation, never from client
-const getAssignmentForAttendance = async (assignmentId) => {
-  const assignment = await SubjectAssignment.findOne({ _id: assignmentId, isActive: true }).populate('allocationId', 'classId sectionIds').lean();
-
-  if (!assignment) throw new ApiError('Assignment not found', 404);
-  if (!assignment.allocationId) throw new ApiError('Allocation not found for this assignment', 404);
-  return assignment;
-};
 
 const formatAttendance = (doc) => {
   if (!doc) return null;
@@ -40,4 +29,30 @@ const populateAttendance = (query) =>
       populate: { path: 'userId', select: 'name email phone role avatar isActive', options: { withDeleted: true } },
     });
 
-module.exports = { getAssignmentForAttendance, formatAttendance, populateAttendance };
+const calculateMonthlyAttendance = (docs, studentId) => {
+  let totalPresent = 0;
+  let totalAbsent = 0;
+  const absentDays = [];
+
+  docs.forEach((doc) => {
+    const record = (doc.records || []).find((item) => String(item.studentId) === String(studentId));
+    if (!record) return;
+    if (record.status === 'Present') {
+      totalPresent += 1;
+    } else {
+      totalAbsent += 1;
+      absentDays.push({ date: doc.date, reason: record.reason || '' });
+    }
+  });
+
+  const totalDays = totalPresent + totalAbsent;
+  return {
+    totalDays,
+    totalPresent,
+    totalAbsent,
+    percentage: totalDays > 0 ? Number(((totalPresent / totalDays) * 100).toFixed(1)) : 0,
+    absentDays,
+  };
+};
+
+module.exports = { formatAttendance, populateAttendance, calculateMonthlyAttendance };

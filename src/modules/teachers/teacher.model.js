@@ -1,5 +1,16 @@
 const mongoose = require('mongoose');
 
+// Class-sections this teacher may take student attendance for (set by admin).
+// Independent of SubjectAllocation - attendance does not depend on teaching a subject.
+const attendanceAssignmentSchema = new mongoose.Schema(
+  {
+    classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', required: [true, 'Class id is required'] },
+    sectionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Section', required: [true, 'Section id is required'] },
+    isClassTeacher: { type: Boolean, default: false },
+  },
+  { _id: false },
+);
+
 const teacherSchema = new mongoose.Schema(
   {
     userId: {
@@ -36,6 +47,7 @@ const teacherSchema = new mongoose.Schema(
       minlength: [1, 'Address is required'],
       maxlength: [500, 'Address cannot exceed 500 characters'],
     },
+    attendanceAssignments: { type: [attendanceAssignmentSchema], default: [] },
   },
   { timestamps: true },
 );

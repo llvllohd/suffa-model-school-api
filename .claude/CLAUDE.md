@@ -22,7 +22,6 @@ src/
 ├── middlewares/
 │   ├── asyncHandler.middleware.js    # Wraps async handlers, forwards errors
 │   ├── auth.middleware.js            # isAuthenticatedUser (cookie `token`), authorizeRoles(...roles)
-│   ├── decryptPassword.middleware.js # Exists, NOT wired to any route
 │   ├── error.middleware.js           # Global error handler
 │   ├── httpLogger.middleware.js      # pino-http logger
 │   ├── rateLimiter.middleware.js     # authLimiter, forgotPasswordLimiter, resetPasswordLimiter, refreshLimiter
@@ -39,9 +38,7 @@ src/
 │   ├── progressReports/    # Per-student and per-class reports (computed)
 │   ├── studentAttendance/  # Teacher takes; admin/teacher/student view
 │   ├── teacherAttendance/  # Admin takes; teacher views own
-│   ├── dashboard/          # admin / teacher / student dashboards
-│   └── upload/             # LEGACY (from halls project) — NOT mounted in app.js, references
-│                           # non-existent roles and express-fileupload (not a dependency). Don't extend; remove or rewrite.
+│   └── dashboard/          # admin / teacher / student dashboards
 ├── utils/                  # apiError, apiResponse, sanitize, paginate, logger, cloudinary,
 │                           # checkMagicBytes, cookieOptions, sendToken, sendEmail, sendOtp
 └── views/                  # Handlebars email templates (email.hbs, otp.hbs)
@@ -74,6 +71,7 @@ All prefixed `/api/v1`. Health check: `GET /health` (unprefixed). Every route ex
 | `/categories` `/classes` `/sections` `/subjects` | `GET /`, `GET /:id` | admin, teacher |
 | same | `POST /`, `PATCH /:id`, `DELETE /:id` | admin |
 | `/teachers` | `PATCH /:id`, `PATCH /:id/status`, `DELETE /:id` (soft), `POST /:id/restore` | admin |
+| `/teachers` | `GET /me/attendance-classes` | teacher |
 | `/teachers` | `GET /` (`?status=active\|inactive\|all&page=&limit=`; teachers see active only), `GET /:id` | admin, teacher |
 | `/students` | `GET /` (`?classId=&sectionId=&status=&page=&limit=`; teachers see active only) | admin, teacher |
 | `/students` | `GET /:id` | admin, teacher, student |
@@ -103,6 +101,7 @@ Declare static paths (`/my`, `/summary`, `/class`, `/bulk`) before `/:id` routes
 - **Effective categories** = subject `defaultCategories` − `removedCategoryIds` + `categoriesOverride`. Frontend uses the assignment's `effectiveCategories`, never `subject.defaultCategories`.
 - **Sharing** lives on the assignment (`sharedToTeacherId`, `sharedUntil`, `sharedBy`), not the allocation.
 - **MarkSheet**: one doc per student per assignment/month/semester with all category marks in an array; `total`/`totalMax` computed. `month` is `"YYYY-MM"`. Entered via `POST /mark-sheets/bulk` by teacher only. Marks are history — never delete.
+- **Attendance access**: teachers take/view student attendance only for class+sections in their `Teacher.attendanceAssignments` (admin-set via `PATCH /teachers/:id`); SubjectAllocation is not used. Write body is `classId, sectionId, date, records`.
 - **Attendance**: one doc per class+section+day (student) or per day (teacher); `date` is a `"YYYY-MM-DD"` string; status `Present`/`Absent` (capitalized), default Present; totals computed.
 - **Soft delete only** via the shared plugin `src/utils/softDelete.plugin.js` (User, categories, classes, sections, subjects, allocations, assignments). Call `doc.softDelete(req.user.id)` — never set `isActive = false` by hand. It sets `isDeleted/deletedAt/deletedBy` and `isActive=false`; `restore()` clears them (stays inactive). Deleted rows are hidden by a default query scope; opt in with `.setOptions({ withDeleted: true })` / populate `options: { withDeleted: true }` — **history views must do this** so old records keep deleted teachers'/students' names. Unique indexes are partial on `isDeleted: false`. Active counts use `userId?.isActive === true`.
 - These fields are not universal: `Teacher`/`Student` profile documents have neither `isActive` nor soft-delete fields; their linked `User` owns that state. `MarkSheet`, `StudentAttendance`, and `TeacherAttendance` have neither. Do not add these fields or filters to those models without a domain requirement.

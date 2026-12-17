@@ -1,65 +1,35 @@
 const StudentAttendance = require('./studentAttendance.model');
 const Student = require('../students/student.model');
-const SubjectAllocation = require('../subjectAllocations/subjectAllocation.model');
-const SubjectAssignment = require('../subjectAssignments/subjectAssignment.model');
+const Class = require('../classes/class.model');
+const Section = require('../sections/section.model');
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
 const paginate = require('@/utils/paginate');
-const { getAssignmentForAttendance, formatAttendance, populateAttendance } = require('./studentAttendance.helper');
-const { getTeacherIdFromUser } = require('../teachers/teacher.helper');
+const { formatAttendance, populateAttendance, calculateMonthlyAttendance } = require('./studentAttendance.helper');
+const { getTeacherIdFromUser, hasAttendanceAssignment } = require('../teachers/teacher.helper');
 
-// Teacher access - main teacher (snapshot) or shared teacher with valid share
+// Teacher access = admin-set attendance assignment for this class + section (SubjectAllocation is not used)
 // Admin cannot take attendance - Section 3 Permission Table
-const checkTeacherAccess = async (assignment, req) => {
+const assertTeacherAttendanceAccess = async (req, classId, sectionId, message) => {
   const teacherId = await getTeacherIdFromUser(req.user.id);
-  const isMain = String(assignment.mainTeacherId) === String(teacherId);
-  const isShared = String(assignment.sharedToTeacherId) === String(teacherId);
-  if (!isMain && !isShared) throw new ApiError('Not authorized to take attendance for this assignment', 403);
-  if (!isMain && isShared && assignment.sharedUntil && new Date(assignment.sharedUntil) < new Date()) {
-    throw new ApiError('Share expired', 403);
-  }
+  if (!(await hasAttendanceAssignment(teacherId, classId, sectionId))) throw new ApiError(message, 403);
   return teacherId;
-};
-
-// Teacher can view attendance only if they teach this class + section
-// Checks: Allocation mainTeacher OR Monthly Assignment main/shared (valid share) for this class + section
-const checkTeacherCanViewClass = async (teacherId, classId, sectionId) => {
-  const allocation = await SubjectAllocation.exists({
-    isActive: true,
-    classId,
-    sectionIds: sectionId,
-    mainTeacherId: teacherId,
-  });
-  if (allocation) return true;
-
-  // Shared teacher - check via Monthly Assignment -> Allocation
-  const assignments = await SubjectAssignment.find({
-    isActive: true,
-    $or: [
-      { mainTeacherId: teacherId },
-      {
-        sharedToTeacherId: teacherId,
-        $or: [{ sharedUntil: { $exists: false } }, { sharedUntil: null }, { sharedUntil: { $gte: new Date() } }],
-      },
-    ],
-  })
-    .populate({ path: 'allocationId', select: 'classId sectionIds', match: { isActive: true, classId, sectionIds: sectionId } })
-    .lean();
-
-  return assignments.some((a) => a.allocationId);
 };
 
 // POST /api/v1/student-attendance - Teacher takes full class attendance in one call
 // Role: teacher only - Admin cannot take student attendance
 // Second POST same class + section + date = Update, not duplicate
 exports.upsertStudentAttendance = async (req, res, next) => {
-  const { assignmentId, date, records } = req.body;
+  const { classId, sectionId, date, records } = req.body;
 
-  const assignment = await getAssignmentForAttendance(assignmentId);
-  const teacherId = await checkTeacherAccess(assignment, req);
+  const teacherId = await assertTeacherAttendanceAccess(req, classId, sectionId, 'Not authorized to take attendance for this class and section');
 
-  const classId = assignment.allocationId.classId;
-  const allocationSectionIds = (assignment.allocationId?.sectionIds || []).map((id) => String(id));
+  const [classDoc, sectionDoc] = await Promise.all([
+    Class.exists({ _id: classId, isActive: true }),
+    Section.exists({ _id: sectionId, classId, isActive: true }),
+  ]);
+  if (!classDoc) throw new ApiError('Class not found', 404);
+  if (!sectionDoc) throw new ApiError('Section not found for this class', 404);
 
   // Duplicate student in same call - reject before any save
   const seenStudents = new Set();
@@ -69,47 +39,29 @@ exports.upsertStudentAttendance = async (req, res, next) => {
     seenStudents.add(key);
   }
 
-  // Attendance is per section - Allocation can have [A, B], but 1 attendance entry = 1 section
-  // All students in this call must belong to SAME section
-  const sectionIdsInCall = new Set();
-  const normalizedRecords = [];
-
-  for (const record of records) {
-    const student = await Student.findOne({ _id: record.studentId }).populate('userId', 'isActive').lean();
-    if (!student) throw new ApiError(`Student not found: ${record.studentId}`, 404);
-    if (!student.userId?.isActive) throw new ApiError('Student is not active', 400);
-    if (String(student.classId) !== String(classId)) {
-      throw new ApiError('Student does not belong to this allocation class', 400);
-    }
-    if (!allocationSectionIds.includes(String(student.sectionId))) {
-      throw new ApiError('Student does not belong to this allocation section', 400);
-    }
-    // FIX: Only sectionId goes in this Set - studentId here made size > 1 always
-    sectionIdsInCall.add(String(student.sectionId));
-    normalizedRecords.push({
-      studentId: record.studentId,
-      status: record.status,
-      reason: record.status === 'Absent' ? record.reason || '' : '',
-    });
-  }
-
-  if (sectionIdsInCall.size > 1) {
-    throw new ApiError('All students must belong to same section for one attendance entry', 400);
-  }
-  const sectionId = [...sectionIdsInCall][0];
-
   // Partial records = data loss - Full class is required
   // If teacher sends only 5 of 30 students, remaining 25 would be deleted on update
-  const allActiveStudents = await Student.find({ classId, sectionId }).populate('userId', 'isActive').lean();
+  const students = await Student.find({ classId, sectionId }).populate('userId', 'isActive').lean();
   // Deleted users populate as null (default scope) - require explicit isActive === true
-  const expectedCount = allActiveStudents.filter((s) => s.userId?.isActive === true).length;
-  if (records.length !== expectedCount) {
-    throw new ApiError(`Attendance for all ${expectedCount} students is required, got ${records.length}`, 400);
+  const activeStudentIds = new Set(students.filter((s) => s.userId?.isActive === true).map((s) => String(s._id)));
+
+  for (const record of records) {
+    if (!activeStudentIds.has(String(record.studentId))) {
+      throw new ApiError(`Student ${record.studentId} is not an active student of this class and section`, 400);
+    }
+  }
+  if (records.length !== activeStudentIds.size) {
+    throw new ApiError(`Attendance for all ${activeStudentIds.size} students is required, got ${records.length}`, 400);
   }
 
-  // FIX: Atomic upsert - findOne + create race ko khatam karta hai
-  // 2 concurrent POST ab 11000 nahi denge, dusra update ban jayega
-  // NOTE: findOneAndUpdate pre('save') trigger nahi karta, isliye totals yahin calculate karo
+  const normalizedRecords = records.map((record) => ({
+    studentId: record.studentId,
+    status: record.status,
+    reason: record.status === 'Absent' ? record.reason || '' : '',
+  }));
+
+  // Atomic upsert - 2 concurrent POSTs never hit duplicate key, the second becomes an update
+  // NOTE: findOneAndUpdate does not trigger pre('save'), so totals are calculated here
   const totalPresent = normalizedRecords.filter((r) => r.status === 'Present').length;
   const totalAbsent = normalizedRecords.filter((r) => r.status === 'Absent').length;
 
@@ -148,10 +100,8 @@ exports.getStudentAttendance = async (req, res, next) => {
     if (!req.query.classId || !req.query.sectionId) {
       return next(new ApiError('classId and sectionId are required for teacher', 400));
     }
-    // Teacher must actually teach this class + section, not just pass classId
-    const teacherId = await getTeacherIdFromUser(req.user.id);
-    const allowed = await checkTeacherCanViewClass(teacherId, req.query.classId, req.query.sectionId);
-    if (!allowed) return next(new ApiError('Not authorized to view this class attendance', 403));
+    // Teacher must be assigned to this class + section, not just pass classId
+    await assertTeacherAttendanceAccess(req, req.query.classId, req.query.sectionId, 'Not authorized to view this class attendance');
   }
 
   const { data, total, page, pages, limit, hasNextPage, hasPrevPage } = await paginate(StudentAttendance, filter, {
@@ -177,11 +127,9 @@ exports.getStudentAttendanceById = async (req, res, next) => {
   const doc = await populateAttendance(StudentAttendance.findById(req.params.id)).lean();
   if (!doc) return next(new ApiError('Attendance not found', 404));
 
-  // Teacher cannot view any :id - must teach this class + section
+  // Teacher cannot view any :id - must be assigned to this class + section
   if (req.user.role === 'teacher') {
-    const teacherId = await getTeacherIdFromUser(req.user.id);
-    const allowed = await checkTeacherCanViewClass(teacherId, doc.classId?._id || doc.classId, doc.sectionId?._id || doc.sectionId);
-    if (!allowed) return next(new ApiError('Not authorized to view this class attendance', 403));
+    await assertTeacherAttendanceAccess(req, doc.classId?._id || doc.classId, doc.sectionId?._id || doc.sectionId, 'Not authorized to view this class attendance');
   }
 
   return ApiResponse.send(res, 200, { attendance: formatAttendance(doc) }, 'Student attendance fetched successfully');
@@ -200,25 +148,25 @@ exports.getMyAttendance = async (req, res, next) => {
     date: { $regex: `^${monthKey}` },
   }).lean();
 
-  const records = [];
-  let totalPresent = 0;
-  let totalAbsent = 0;
-  docs.forEach((doc) => {
+  const summary = calculateMonthlyAttendance(docs, student._id);
+  const records = docs.flatMap((doc) => {
     const rec = doc.records.find((r) => String(r.studentId) === String(student._id));
-    if (rec) {
-      records.push({ date: doc.date, status: rec.status, reason: rec.reason || '' });
-      if (rec.status === 'Present') totalPresent += 1;
-      else totalAbsent += 1;
-    }
+    return rec ? [{ date: doc.date, status: rec.status, reason: rec.reason || '' }] : [];
   });
-
-  const totalDays = totalPresent + totalAbsent;
-  const percentage = totalDays > 0 ? Number(((totalPresent / totalDays) * 100).toFixed(1)) : 0;
 
   return ApiResponse.send(
     res,
     200,
-    { attendance: { monthKey, totalDays, totalPresent, totalAbsent, percentage, records } },
+    {
+      attendance: {
+        monthKey,
+        totalDays: summary.totalDays,
+        totalPresent: summary.totalPresent,
+        totalAbsent: summary.totalAbsent,
+        percentage: summary.percentage,
+        records,
+      },
+    },
     'My attendance fetched successfully',
   );
 };
@@ -238,11 +186,9 @@ exports.getAttendanceSummary = async (req, res, next) => {
   const student = await Student.findById(studentId).lean();
   if (!student) return next(new ApiError('Student not found', 404));
 
-  // Teacher viewing summary must teach this student's class + section
+  // Teacher viewing summary must be assigned to this student's class + section
   if (req.user.role === 'teacher') {
-    const teacherId = await getTeacherIdFromUser(req.user.id);
-    const allowed = await checkTeacherCanViewClass(teacherId, student.classId, student.sectionId);
-    if (!allowed) return next(new ApiError('Not authorized to view this student attendance', 403));
+    await assertTeacherAttendanceAccess(req, student.classId, student.sectionId, 'Not authorized to view this student attendance');
   }
 
   // FIX: Same as my - records.studentId se dhoondo, current class/section se nahi
@@ -251,27 +197,22 @@ exports.getAttendanceSummary = async (req, res, next) => {
     date: { $regex: `^${monthKey}` },
   }).lean();
 
-  let totalPresent = 0;
-  let totalAbsent = 0;
-  const absentDays = [];
-  docs.forEach((doc) => {
-    const rec = doc.records.find((r) => String(r.studentId) === String(studentId));
-    if (rec) {
-      if (rec.status === 'Present') totalPresent += 1;
-      else {
-        totalAbsent += 1;
-        absentDays.push({ date: doc.date, reason: rec.reason || '' });
-      }
-    }
-  });
-
-  const totalDays = totalPresent + totalAbsent;
-  const percentage = totalDays > 0 ? Number(((totalPresent / totalDays) * 100).toFixed(1)) : 0;
+  const summary = calculateMonthlyAttendance(docs, studentId);
 
   return ApiResponse.send(
     res,
     200,
-    { attendance: { studentId, monthKey, totalDays, totalPresent, totalAbsent, percentage, absentDays } },
+    {
+      attendance: {
+        studentId,
+        monthKey,
+        totalDays: summary.totalDays,
+        totalPresent: summary.totalPresent,
+        totalAbsent: summary.totalAbsent,
+        percentage: summary.percentage,
+        absentDays: summary.absentDays,
+      },
+    },
     'Attendance summary fetched successfully',
   );
 };

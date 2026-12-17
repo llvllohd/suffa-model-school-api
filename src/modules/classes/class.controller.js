@@ -6,6 +6,7 @@ const StudentAttendance = require('../studentAttendance/studentAttendance.model'
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
 const { attachSectionCounts, getActiveClassById } = require('./class.helper');
+const { isUsedInAttendanceAssignments } = require('../teachers/teacher.helper');
 
 // POST /api/v1/classes - Admin Only
 exports.createClass = async (req, res, next) => {
@@ -64,17 +65,19 @@ exports.deleteClass = async (req, res, next) => {
   // 3. SubjectAllocation - Allocation.classId (Assignment is linked via Allocation,
   //    so blocking Allocation also blocks Assignment indirectly)
   // 4. StudentAttendance - Attendance.classId (past attendance history)
-  const [usedInSection, usedInStudent, usedInAllocation, usedInAttendance] = await Promise.all([
+  // 5. Teacher.attendanceAssignments - an active teacher is assigned to take attendance for this class
+  const [usedInSection, usedInStudent, usedInAllocation, usedInAttendance, usedInTeacherAssignment] = await Promise.all([
     Section.findOne({ classId: classDoc._id, isActive: true }).lean(),
     Student.findOne({ classId: classDoc._id }).lean(),
     SubjectAllocation.findOne({ classId: classDoc._id, isActive: true }).lean(),
     StudentAttendance.findOne({ classId: classDoc._id }).lean(),
+    isUsedInAttendanceAssignments({ classId: classDoc._id }),
   ]);
 
-  if (usedInSection || usedInStudent || usedInAllocation || usedInAttendance) {
+  if (usedInSection || usedInStudent || usedInAllocation || usedInAttendance || usedInTeacherAssignment) {
     return next(
       new ApiError(
-        'Cannot delete class. It is already used in Section, Student, Allocation or Attendance.',
+        'Cannot delete class. It is already used in Section, Student, Allocation, Attendance or a teacher attendance assignment.',
         400,
       ),
     );

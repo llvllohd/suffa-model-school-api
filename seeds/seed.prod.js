@@ -34,7 +34,24 @@ const seedProd = async () => {
 
     const getOrCreateCategory = async (name) => {
       let category = await Category.findOne({ name });
-      if (!category) category = await Category.create({ name });
+      if (!category) {
+        category = await Category.create({
+          name,
+          fullForm: name,
+          type: name === 'Reading' ? 'time' : 'marks',
+        });
+      } else {
+        let changed = false;
+        if (!category.fullForm) {
+          category.fullForm = name;
+          changed = true;
+        }
+        if (!category.type) {
+          category.type = name === 'Reading' ? 'time' : 'marks';
+          changed = true;
+        }
+        if (changed) await category.save();
+      }
       return category;
     };
 
@@ -45,7 +62,25 @@ const seedProd = async () => {
 
     const getOrCreateSubject = async (name, defaultCategories) => {
       let subject = await Subject.findOne({ name });
-      if (!subject) subject = await Subject.create({ name, defaultCategories });
+      if (!subject) {
+        subject = await Subject.create({
+          name,
+          displayName: name === 'Maths' ? 'Mathematics' : name,
+          code: name === 'Maths' ? 'MATH' : 'ENG',
+          defaultCategories,
+        });
+      } else {
+        let changed = false;
+        if (!subject.displayName) {
+          subject.displayName = name === 'Maths' ? 'Mathematics' : name;
+          changed = true;
+        }
+        if (!subject.code) {
+          subject.code = name === 'Maths' ? 'MATH' : 'ENG';
+          changed = true;
+        }
+        if (changed) await subject.save();
+      }
       return subject;
     };
 

@@ -27,6 +27,9 @@ const progressReportRoutes = require('@/modules/progressReports/progressReport.r
 const studentAttendanceRoutes = require('@/modules/studentAttendance/studentAttendance.routes');
 const teacherAttendanceRoutes = require('@/modules/teacherAttendance/teacherAttendance.routes');
 const dashboardRoutes = require('@/modules/dashboard/dashboard.routes');
+const lessonRoutes = require('@/modules/lessons/lesson.routes');
+const lessonEntryRoutes = require('@/modules/lessonEntries/lessonEntry.routes');
+const semesterReportRoutes = require('@/modules/semesterReports/semesterReport.routes');
 
 const app = express();
 
@@ -92,6 +95,9 @@ app.use('/api/v1/progress-reports', progressReportRoutes); // Progress reports
 app.use('/api/v1/student-attendance', studentAttendanceRoutes); // Student attendance - Teacher takes, Admin/Teacher view, Student views own
 app.use('/api/v1/teacher-attendance', teacherAttendanceRoutes); // Teacher attendance - Admin takes, Teacher views own
 app.use('/api/v1/dashboard', dashboardRoutes); // Admin/Teacher/Student dashboards
+app.use('/api/v1/lessons', lessonRoutes); // Lesson CRUD
+app.use('/api/v1/lesson-entries', lessonEntryRoutes); // Lesson entry merged screen, bulk save, time suggestion
+app.use('/api/v1/semester-reports', semesterReportRoutes); // Semester parent report and PDF
 
 // ==================== 8. UNKNOWN ROUTE HANDLER ====================
 // If no route matched above, throw 404 (must be after all routes)

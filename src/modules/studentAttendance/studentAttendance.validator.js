@@ -19,7 +19,8 @@ const monthKeyField = reqString('Month key is required', 'Month key must be a st
 // POST /api/v1/student-attendance - Teacher fills full class in one call
 const upsertStudentAttendanceSchema = z
   .object({
-    assignmentId: objectIdField('Assignment'),
+    classId: objectIdField('Class'),
+    sectionId: objectIdField('Section'),
     date: dateField,
     records: z
       .array(

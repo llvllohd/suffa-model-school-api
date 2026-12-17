@@ -1,7 +1,17 @@
 const express = require('express');
 const router = express.Router();
-const { getProgressReport, getClassProgressReports } = require('./progressReport.controller');
-const { getProgressReportQuerySchema, getClassProgressReportQuerySchema } = require('./progressReport.validator');
+const {
+  getProgressReport,
+  getClassProgressReports,
+  getLessonMonthlyReport,
+  getFaSemesterCalculation,
+} = require('./progressReport.controller');
+const {
+  getProgressReportQuerySchema,
+  getClassProgressReportQuerySchema,
+  getLessonMonthlyReportQuerySchema,
+  getFaSemesterCalculationQuerySchema,
+} = require('./progressReport.validator');
 const { validate } = require('@/middlewares/validate.middleware');
 const { isAuthenticatedUser, authorizeRoles } = require('@/middlewares/auth.middleware');
 const asyncHandlerMiddleware = require('@/middlewares/asyncHandler.middleware');
@@ -13,6 +23,22 @@ router.get(
   authorizeRoles('admin', 'teacher'),
   validate(getClassProgressReportQuerySchema, 'query'),
   asyncHandlerMiddleware(getClassProgressReports),
+);
+
+router.get(
+  '/lesson-monthly',
+  isAuthenticatedUser,
+  authorizeRoles('admin', 'teacher'),
+  validate(getLessonMonthlyReportQuerySchema, 'query'),
+  asyncHandlerMiddleware(getLessonMonthlyReport),
+);
+
+router.get(
+  '/fa-semester',
+  isAuthenticatedUser,
+  authorizeRoles('admin', 'teacher'),
+  validate(getFaSemesterCalculationQuerySchema, 'query'),
+  asyncHandlerMiddleware(getFaSemesterCalculation),
 );
 
 router.get(

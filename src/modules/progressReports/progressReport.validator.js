@@ -31,7 +31,32 @@ const getClassProgressReportQuerySchema = z
   })
   .strict();
 
+const getLessonMonthlyReportQuerySchema = z
+  .object({
+    classId: objectIdField('Class'),
+    sectionId: objectIdField('Section'),
+    month: monthKeyField,
+    subjectId: objectIdField('Subject').optional(),
+  })
+  .strict();
+
+const getFaSemesterCalculationQuerySchema = z
+  .object({
+    classId: objectIdField('Class'),
+    sectionId: objectIdField('Section'),
+    subjectId: objectIdField('Subject'),
+    studentId: objectIdField('Student'),
+    semester: z.coerce
+      .number({ error: () => 'Semester must be a number' })
+      .int('Semester must be a whole number')
+      .min(1, 'Semester must be 1 or 2')
+      .max(2, 'Semester must be 1 or 2'),
+  })
+  .strict();
+
 module.exports = {
   getProgressReportQuerySchema,
   getClassProgressReportQuerySchema,
+  getLessonMonthlyReportQuerySchema,
+  getFaSemesterCalculationQuerySchema,
 };
