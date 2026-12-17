@@ -48,4 +48,66 @@ const mergeUserProfile = (user, profile) => {
   };
 };
 
-module.exports = { sanitizeUser, sanitizeProfile, mergeUserProfile };
+const toOptionalFields = (source, fields) => {
+  const out = {};
+  for (const field of fields) {
+    if (source[field] !== null && source[field] !== undefined) out[field] = source[field];
+  }
+  return out;
+};
+
+const sanitizeMasterRecord = (record, resource) => {
+  if (!record) return null;
+  const r = record.toObject ? record.toObject() : { ...record };
+
+  if (resource === 'subject') {
+    return {
+      _id: r._id,
+      name: r.name,
+      ...toOptionalFields(r, ['displayName', 'code']),
+      isActive: r.isActive,
+      defaultCategories: (r.defaultCategories || []).map((item) => ({
+        categoryId: item.categoryId,
+        maxMarks: item.maxMarks,
+        order: item.order,
+      })),
+    };
+  }
+
+  if (resource === 'category') {
+    return {
+      _id: r._id,
+      name: r.name,
+      ...toOptionalFields(r, ['fullForm', 'type']),
+      isActive: r.isActive,
+    };
+  }
+
+  if (resource === 'class') {
+    return {
+      _id: r._id,
+      name: r.name,
+      ...toOptionalFields(r, ['description', 'sectionCount']),
+      isActive: r.isActive,
+    };
+  }
+
+  if (resource === 'section') {
+    return {
+      _id: r._id,
+      name: r.name,
+      classId: r.classId,
+      ...toOptionalFields(r, ['studentCount']),
+      isActive: r.isActive,
+    };
+  }
+
+  return null;
+};
+
+module.exports = {
+  sanitizeUser,
+  sanitizeProfile,
+  mergeUserProfile,
+  sanitizeMasterRecord,
+};

@@ -4,6 +4,7 @@ const Lesson = require('../lessons/lesson.model');
 const Category = require('../categories/category.model');
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
+const { sanitizeMasterRecord } = require('@/utils/sanitize');
 
 // Helper - Shared by Create + Update
 const validateAndNormalizeCategories = async (defaultCategories) => {
@@ -55,12 +56,12 @@ exports.createSubject = async (req, res, next) => {
     ...(code !== undefined ? { code } : {}),
     defaultCategories: normalized ?? [],
   });
-  return ApiResponse.send(res, 201, { subject }, 'Subject created successfully');
+  return ApiResponse.send(res, 201, { subject: sanitizeMasterRecord(subject, 'subject') }, 'Subject created successfully');
 };
 
 // GET /api/v1/subjects - Admin, Teacher
 exports.getSubjects = async (req, res, next) => {
-  const subjects = await Subject.find({ isActive: true })
+  const subjectDocs = await Subject.find({ isActive: true })
     .sort({ name: 1 })
     .populate({
       path: 'defaultCategories.categoryId',
@@ -70,12 +71,13 @@ exports.getSubjects = async (req, res, next) => {
     .lean();
 
   // Remove entries with inactive Category, otherwise categoryId would be null
-  const cleaned = subjects.map((s) => ({
+  const cleaned = subjectDocs.map((s) => ({
     ...s,
     defaultCategories: s.defaultCategories.filter((c) => c.categoryId),
   }));
 
-  return ApiResponse.send(res, 200, { subjects: cleaned }, 'Subjects fetched successfully');
+  const subjects = cleaned.map((subject) => sanitizeMasterRecord(subject, 'subject'));
+  return ApiResponse.send(res, 200, { subjects }, 'Subjects fetched successfully');
 };
 
 // GET /api/v1/subjects/:id
@@ -95,7 +97,7 @@ exports.getSubjectById = async (req, res, next) => {
   // Remove entries with inactive Category
   subject.defaultCategories = subject.defaultCategories.filter((c) => c.categoryId);
 
-  return ApiResponse.send(res, 200, { subject }, 'Subject fetched successfully');
+  return ApiResponse.send(res, 200, { subject: sanitizeMasterRecord(subject, 'subject') }, 'Subject fetched successfully');
 };
 
 // PATCH /api/v1/subjects/:id - Admin Only
@@ -113,7 +115,7 @@ exports.updateSubject = async (req, res, next) => {
     subject.defaultCategories = normalized ?? [];
   }
   await subject.save(); // runValidators via save, duplicate -> 11000 -> 409
-  return ApiResponse.send(res, 200, { subject }, 'Subject updated successfully');
+  return ApiResponse.send(res, 200, { subject: sanitizeMasterRecord(subject, 'subject') }, 'Subject updated successfully');
 };
 
 // DELETE /api/v1/subjects/:id - Soft Delete - Admin Only

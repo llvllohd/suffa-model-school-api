@@ -5,6 +5,7 @@ const MarkSheet = require('../markSheets/markSheet.model');
 const Lesson = require('../lessons/lesson.model');
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
+const { sanitizeMasterRecord } = require('@/utils/sanitize');
 
 // POST /api/v1/categories - Admin Only
 exports.createCategory = async (req, res, next) => {
@@ -15,13 +16,14 @@ exports.createCategory = async (req, res, next) => {
     ...(fullForm !== undefined ? { fullForm } : {}),
     ...(type !== undefined ? { type } : {}),
   });
-  return ApiResponse.send(res, 201, { category }, 'Category created successfully');
+  return ApiResponse.send(res, 201, { category: sanitizeMasterRecord(category, 'category') }, 'Category created successfully');
 };
 
 // GET /api/v1/categories - All logged-in users
 exports.getCategories = async (req, res, next) => {
   const categories = await Category.find({ isActive: true }).sort({ name: 1 }).lean();
-  return ApiResponse.send(res, 200, { categories }, 'Categories fetched successfully');
+  const sanitized = categories.map((category) => sanitizeMasterRecord(category, 'category'));
+  return ApiResponse.send(res, 200, { categories: sanitized }, 'Categories fetched successfully');
 };
 
 // GET /api/v1/categories/:id
@@ -30,7 +32,7 @@ exports.getCategoryById = async (req, res, next) => {
   if (!category || !category.isActive) {
     return next(new ApiError('Category not found', 404));
   }
-  return ApiResponse.send(res, 200, { category }, 'Category fetched successfully');
+  return ApiResponse.send(res, 200, { category: sanitizeMasterRecord(category, 'category') }, 'Category fetched successfully');
 };
 
 // PATCH /api/v1/categories/:id - Admin Only
@@ -59,7 +61,7 @@ exports.updateCategory = async (req, res, next) => {
   if (fullForm !== undefined) category.fullForm = fullForm;
   if (type !== undefined) category.type = type;
   await category.save(); // runValidators via save, duplicate -> 11000 -> 409
-  return ApiResponse.send(res, 200, { category }, 'Category updated successfully');
+  return ApiResponse.send(res, 200, { category: sanitizeMasterRecord(category, 'category') }, 'Category updated successfully');
 };
 
 // DELETE /api/v1/categories/:id - Soft Delete - Admin Only

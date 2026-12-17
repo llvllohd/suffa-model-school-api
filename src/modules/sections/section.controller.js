@@ -6,6 +6,7 @@ const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
 const { attachStudentCounts, getActiveSectionById } = require('./section.helper');
 const { isUsedInAttendanceAssignments } = require('../teachers/teacher.helper');
+const { sanitizeMasterRecord } = require('@/utils/sanitize');
 
 // POST /api/v1/sections - Admin Only
 exports.createSection = async (req, res, next) => {
@@ -14,7 +15,7 @@ exports.createSection = async (req, res, next) => {
   if (!classDoc) return next(new ApiError('Class not found', 404));
 
   const section = await Section.create({ classId, name });
-  return ApiResponse.send(res, 201, { section }, 'Section created successfully');
+  return ApiResponse.send(res, 201, { section: sanitizeMasterRecord(section, 'section') }, 'Section created successfully');
 };
 
 // GET /api/v1/sections?classId=xxx - Admin, Teacher
@@ -27,7 +28,8 @@ exports.getSections = async (req, res, next) => {
 
   await attachStudentCounts(sections);
 
-  return ApiResponse.send(res, 200, { sections }, 'Sections fetched successfully');
+  const sanitized = sections.map((section) => sanitizeMasterRecord(section, 'section'));
+  return ApiResponse.send(res, 200, { sections: sanitized }, 'Sections fetched successfully');
 };
 
 // GET /api/v1/sections/:id
@@ -36,7 +38,7 @@ exports.getSectionById = async (req, res, next) => {
   if (!section) {
     return next(new ApiError('Section not found', 404));
   }
-  return ApiResponse.send(res, 200, { section }, 'Section fetched successfully');
+  return ApiResponse.send(res, 200, { section: sanitizeMasterRecord(section, 'section') }, 'Section fetched successfully');
 };
 
 // PATCH /api/v1/sections/:id - Admin Only
@@ -53,7 +55,7 @@ exports.updateSection = async (req, res, next) => {
 
   section.name = name;
   await section.save();
-  return ApiResponse.send(res, 200, { section }, 'Section updated successfully');
+  return ApiResponse.send(res, 200, { section: sanitizeMasterRecord(section, 'section') }, 'Section updated successfully');
 };
 
 // DELETE /api/v1/sections/:id - Soft Delete - Admin Only

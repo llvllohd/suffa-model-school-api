@@ -7,13 +7,14 @@ const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
 const { attachSectionCounts, getActiveClassById } = require('./class.helper');
 const { isUsedInAttendanceAssignments } = require('../teachers/teacher.helper');
+const { sanitizeMasterRecord } = require('@/utils/sanitize');
 
 // POST /api/v1/classes - Admin Only
 exports.createClass = async (req, res, next) => {
   const { name, description } = req.body; // Whitelist
   // No duplicate check - Model index throws 11000 -> errorHandler -> 409
   const classDoc = await ClassModel.create({ name, description });
-  return ApiResponse.send(res, 201, { class: classDoc }, 'Class created successfully');
+  return ApiResponse.send(res, 201, { class: sanitizeMasterRecord(classDoc, 'class') }, 'Class created successfully');
 };
 
 // GET /api/v1/classes - All logged-in users
@@ -27,7 +28,8 @@ exports.getClasses = async (req, res, next) => {
   // ✅ OPTIMISED: sectionCount helper se — 1 $group query, saari classes ke liye
   await attachSectionCounts(classes);
 
-  return ApiResponse.send(res, 200, { classes }, 'Classes fetched successfully');
+  const sanitized = classes.map((classDoc) => sanitizeMasterRecord(classDoc, 'class'));
+  return ApiResponse.send(res, 200, { classes: sanitized }, 'Classes fetched successfully');
 };
 
 // GET /api/v1/classes/:id
@@ -36,7 +38,7 @@ exports.getClassById = async (req, res, next) => {
   if (!classDoc) {
     return next(new ApiError('Class not found', 404));
   }
-  return ApiResponse.send(res, 200, { class: classDoc }, 'Class fetched successfully');
+  return ApiResponse.send(res, 200, { class: sanitizeMasterRecord(classDoc, 'class') }, 'Class fetched successfully');
 };
 
 // PATCH /api/v1/classes/:id - Admin Only
@@ -48,7 +50,7 @@ exports.updateClass = async (req, res, next) => {
   if (name !== undefined) classDoc.name = name;
   if (description !== undefined) classDoc.description = description;
   await classDoc.save(); // runValidators via save, duplicate -> 11000 -> 409
-  return ApiResponse.send(res, 200, { class: classDoc }, 'Class updated successfully');
+  return ApiResponse.send(res, 200, { class: sanitizeMasterRecord(classDoc, 'class') }, 'Class updated successfully');
 };
 
 // DELETE /api/v1/classes/:id - Soft Delete - Admin Only

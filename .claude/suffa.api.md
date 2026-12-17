@@ -52,7 +52,7 @@ Forgot-password link and OTP flows are role-agnostic and can be used by active s
 
 ## Master data
 
-For these resources, list/detail responses include active records only. Create/update responses contain the resource object; delete responses have `data: null`. Stored model fields may include timestamps and soft-delete audit fields.
+For these resources, list/detail responses include active records only. Create/update responses contain the sanitized resource object; delete responses have `data: null`. Responses exclude internal audit fields (`__v`, `isDeleted`, `deletedAt`, `deletedBy`) and timestamps.
 
 ### Classes
 
@@ -64,7 +64,7 @@ For these resources, list/detail responses include active records only. Create/u
 | `PATCH /classes/:id` | Admin | `{ name?, description? }`; at least one field. | `200`, `{ class }`. |
 | `DELETE /classes/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes. Fails with HTTP 400 if referenced by a section, student, allocation, attendance, or an active teacher's attendance assignment. |
 
-Class shape: `{ _id, name, description, isActive, sectionCount, ... }`. `sectionCount` is included in `GET /classes` and is the number of active sections for that class; it is not populated on create/update/detail responses.
+Class shape: `{ _id, name, description?, isActive, sectionCount? }`. `sectionCount` is included in `GET /classes` and is the number of active sections for that class; it is not populated on create/update/detail responses.
 
 ### Sections
 
@@ -76,7 +76,7 @@ Class shape: `{ _id, name, description, isActive, sectionCount, ... }`. `section
 | `PATCH /sections/:id` | Admin | `{ name, classId? }`; `name` is required (1–20 chars), optional class ObjectId. | `200`, `{ section }`. |
 | `DELETE /sections/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes. Fails with HTTP 400 if referenced by a student, active allocation, or an active teacher's attendance assignment. |
 
-Section shape: `{ _id, classId, name, isActive, studentCount, ... }`; list/detail may return `classId` as an ID, while populated contexts may return `{_id,name}`. `studentCount` is included in `GET /sections` and counts students assigned to that section; it is not populated on create/update/detail responses.
+Section shape: `{ _id, classId, name, isActive, studentCount? }`; list/detail may return `classId` as an ID, while populated contexts may return `{_id,name}`. `studentCount` is included in `GET /sections` and counts students assigned to that section; it is not populated on create/update/detail responses.
 
 ### Categories
 
@@ -88,7 +88,7 @@ Section shape: `{ _id, classId, name, isActive, studentCount, ... }`; list/detai
 | `PATCH /categories/:id` | Admin | `{ name?, fullForm?, type? }`; at least one field, same field validation. `isActive` cannot be changed here. | `200`, `{ category }`. |
 | `DELETE /categories/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes. Fails with HTTP 400 if used in a subject, assignment, mark sheet, or Lesson. |
 
-Category shape: `{ _id, name, fullForm?, type, isActive, ... }`.
+Category shape: `{ _id, name, fullForm?, type, isActive }`.
 
 ### Subjects
 
@@ -100,7 +100,9 @@ Category shape: `{ _id, name, fullForm?, type, isActive, ... }`.
 | `PATCH /subjects/:id` | Admin | `{ name?, displayName?, code?, defaultCategories? }`; at least one field. Empty array clears defaults; same item rules as create. | `200`, `{ subject }`. |
 | `DELETE /subjects/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes. Fails with HTTP 409 if an active allocation or Lesson uses it. |
 
-Subject shape: `{ _id, name, displayName?, code?, isActive, defaultCategories: [{ categoryId, maxMarks, order }], ... }`.
+Master-data response shape excludes audit/internal fields such as `__v`, `isDeleted`, `deletedAt`, `deletedBy`, `createdAt`, and `updatedAt`.
+
+Subject shape: `{ _id, name, displayName?, code?, isActive, defaultCategories: [{ categoryId, maxMarks, order }] }`.
 
 ### Lessons
 
