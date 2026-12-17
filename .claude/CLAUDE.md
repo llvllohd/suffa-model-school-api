@@ -98,7 +98,7 @@ Declare static paths (`/my`, `/summary`, `/class`, `/bulk`) before `/:id` routes
 ## Domain Rules (see suffa.context.md for full detail)
 
 - **Two-layer assignment**: `SubjectAllocation` (who teaches what to whom, whole year; sections can't change once assignments exist) → `SubjectAssignment` (one per allocation + semester + calendarMonth + academicYear). Assignment snapshots `mainTeacherId` from the allocation; later allocation changes don't alter old assignments.
-- **Effective categories** = subject `defaultCategories` − `removedCategoryIds` + `categoriesOverride`. Frontend uses the assignment's `effectiveCategories`, never `subject.defaultCategories`.
+- **Effective categories** = subject `defaultCategories` − `removedCategoryIds` + `categoriesOverride`, resolved and stored as an assignment snapshot. Later subject-default edits do not affect existing assignments or their marks. Frontend uses the assignment's `effectiveCategories`, never live defaults for marks.
 - **Sharing** lives on the assignment (`sharedToTeacherId`, `sharedUntil`, `sharedBy`), not the allocation.
 - **MarkSheet**: one doc per student per assignment/month/semester with all category marks in an array; `total`/`totalMax` computed. `month` is `"YYYY-MM"`. Entered via `POST /mark-sheets/bulk` by teacher only. Marks are history — never delete.
 - **Attendance access**: teachers take/view student attendance only for class+sections in their `Teacher.attendanceAssignments` (admin-set via `PATCH /teachers/:id`); SubjectAllocation is not used. Write body is `classId, sectionId, date, records`.

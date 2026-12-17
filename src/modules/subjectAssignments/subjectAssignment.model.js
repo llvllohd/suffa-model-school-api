@@ -68,6 +68,20 @@ const subjectAssignmentSchema = new mongoose.Schema(
       type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Category' }],
       default: [],
     },
+    // Preserve the resolved categories for this assignment and its marks.
+    effectiveCategoriesSnapshot: {
+      type: [
+        {
+          categoryId: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true },
+          name: { type: String, required: true },
+          maxMarks: { type: Number, required: true, min: 1, max: 1000 },
+          order: { type: Number, required: true, min: 1 },
+          _id: false,
+        },
+      ],
+      required: true,
+      default: undefined,
+    },
     // Completed Assignments are locked - No Teacher / Share / Category change
     status: { type: String, enum: ['pending', 'completed'], default: 'pending' },
     isActive: { type: Boolean, default: true },

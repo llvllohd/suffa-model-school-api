@@ -115,6 +115,49 @@ const getEffectiveCategoryCount = (subjectDefaults, normalized, removed) => {
   return activeDefaultsCount + newOverrideCount;
 };
 
+const buildEffectiveCategoriesSnapshot = async (subjectDefaults, normalized, removed) => {
+  const removedIds = new Set((removed || []).map((id) => String(id?._id || id)));
+  const categoryIds = [
+    ...(subjectDefaults || []).map((category) => String(category.categoryId?._id || category.categoryId)),
+    ...(normalized || []).map((category) => String(category.categoryId)),
+  ];
+  const categories = await Category.find({ _id: { $in: categoryIds }, isActive: true }).select('name').lean();
+  const namesById = new Map(categories.map((category) => [String(category._id), category.name]));
+  const effectiveById = new Map();
+
+  (subjectDefaults || []).forEach((category) => {
+    if (!category.categoryId) return;
+    const id = String(category.categoryId?._id || category.categoryId);
+    if (removedIds.has(id)) return;
+    const name = category.categoryId?.name || namesById.get(id);
+    if (!name) return;
+    effectiveById.set(id, {
+      categoryId: category.categoryId?._id || category.categoryId,
+      name,
+      maxMarks: category.maxMarks,
+      order: category.order,
+    });
+  });
+
+  (normalized || []).forEach((category) => {
+    const id = String(category.categoryId);
+    const name = namesById.get(id);
+    if (!name) return;
+    effectiveById.set(id, {
+      categoryId: category.categoryId,
+      name,
+      maxMarks: category.maxMarks,
+      order: category.order,
+    });
+  });
+
+  const missingOverride = (normalized || []).some((category) => !namesById.has(String(category.categoryId)));
+  if (missingOverride) {
+    throw new ApiError('One or more categories not found', 404);
+  }
+  return [...effectiveById.values()].sort((a, b) => a.order - b.order);
+};
+
 // Overlap check - One Assignment per Allocation + Semester + Calendar Month + Year
 const checkMonthOverlap = async (allocationId, semester, calendarMonth, academicYear, excludeId = null) => {
   const query = { allocationId, semester, calendarMonth, academicYear, isActive: true };
@@ -131,33 +174,33 @@ const isShareExpired = (assignment) => {
 
 const formatAssignment = (assignment) => {
   if (!assignment) return null;
-  const rawSubject = assignment.allocationId?.subjectId;
-  const { allocationId, mainTeacherId, sharedToTeacherId, sharedBy, __v, ...rest } = assignment;
+  const {
+    allocationId,
+    mainTeacherId,
+    sharedToTeacherId,
+    sharedBy,
+    effectiveCategoriesSnapshot,
+    __v,
+    ...rest
+  } = assignment;
 
-  // Only active defaults are used for effective categories
-  const cleanedDefaults = (rawSubject?.defaultCategories || []).filter((c) => c.categoryId);
+  if (!Array.isArray(effectiveCategoriesSnapshot)) {
+    throw new ApiError('Assignment category snapshot is missing', 500);
+  }
 
   // Slim subject - only id and name, defaultCategories are not sent to frontend
   // Frontend should use effectiveCategories for display and editing
+  const rawSubject = allocationId?.subjectId;
   const subject = rawSubject ? { _id: rawSubject._id, name: rawSubject.name } : null;
-
-  const removedIds = new Set((assignment.removedCategoryIds || []).map((r) => String(r?._id || r)));
-
-  const map = new Map();
-  cleanedDefaults.forEach((c) => {
-    const id = String(c.categoryId?._id || c.categoryId);
-    if (removedIds.has(id)) return;
-    map.set(id, { categoryId: c.categoryId?._id || c.categoryId, name: c.categoryId?.name || null, maxMarks: c.maxMarks, order: c.order });
-  });
-  if (assignment.categoriesOverride && assignment.categoriesOverride.length > 0) {
-    assignment.categoriesOverride.forEach((c) => {
-      if (!c.categoryId) return;
-      const id = String(c.categoryId?._id || c.categoryId);
-      const existing = map.get(id);
-      map.set(id, { categoryId: c.categoryId?._id || c.categoryId, name: c.categoryId?.name || existing?.name || null, maxMarks: c.maxMarks, order: c.order });
-    });
-  }
-  const effectiveCategories = [...map.values()].filter((c) => c.categoryId && c.name).sort((a, b) => a.order - b.order);
+  const effectiveCategories = effectiveCategoriesSnapshot
+    .map((category) => ({
+      categoryId: category.categoryId?._id || category.categoryId,
+      name: category.name,
+      maxMarks: category.maxMarks,
+      order: category.order,
+    }))
+    .filter((category) => category.categoryId && category.name)
+    .sort((a, b) => a.order - b.order);
 
   return {
     ...rest,
@@ -181,12 +224,7 @@ const populateAssignment = (query) =>
       populate: [
         {
           path: 'subjectId',
-          select: 'name defaultCategories',
-          populate: {
-            path: 'defaultCategories.categoryId',
-            select: 'name',
-            match: { isActive: true },
-          },
+          select: 'name',
         },
         { path: 'classId', select: 'name' },
         { path: 'sectionIds', select: 'name' },
@@ -223,6 +261,7 @@ module.exports = {
   getMonthLabel,
   validateAndNormalizeCategoriesOverride,
   getEffectiveCategoryCount,
+  buildEffectiveCategoriesSnapshot,
   checkMonthOverlap,
   isShareExpired,
   formatAssignment,

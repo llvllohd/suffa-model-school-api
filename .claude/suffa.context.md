@@ -102,14 +102,14 @@ categories >──< subjects (defaultCategories[])
 
 subjectAllocations 1──< subjectAssignments (allocationId)
 teachers 1──< subjectAssignments (mainTeacherId snapshot / sharedToTeacherId)
-categories >──< subjectAssignments (categoriesOverride / removedCategoryIds)
+categories >──< subjectAssignments (effective-category snapshot / overrides / removals)
 
 subjectAssignments 1──< markSheets     students 1──< markSheets
 classes+sections 1──< studentAttendance (per day; records[] of students)
 teacherAttendance (per day; records[] of teachers)
 ```
 
-No duplicated data anywhere — only `_id`s are stored across collections.
+Relationships store IDs. Explicit snapshots preserve historical values where needed, including assignment categories and mark-sheet maximum marks.
 
 ---
 
@@ -127,7 +127,7 @@ Marks are filled against the **Monthly Assignment**, never the Allocation. Shari
 2. Admin or main teacher creates a Monthly Assignment for a semester/month/year (categories default from the subject).
 3. Teacher fills marks for that assignment.
 
-**Snapshot rule:** a Monthly Assignment copies `mainTeacherId` from the allocation at creation. Changing the allocation's teacher later affects only *future* assignments; history keeps the old teacher. Likewise, subject default categories changing later does not alter existing assignments.
+**Snapshot rule:** a Monthly Assignment copies `mainTeacherId` from the allocation and resolves its effective categories at creation. Changing the allocation's teacher or the subject's defaults later affects only *future* assignments; existing assignments and their marks keep their snapshots.
 
 **Allocation rules**
 - Same teacher → put all sections in one row (`sectionIds`); different teacher → separate rows (e.g. Class 1 [A, B] Aisha, Class 1 [C] Sana).
@@ -135,7 +135,7 @@ Marks are filled against the **Monthly Assignment**, never the Allocation. Shari
 - Teacher can create a Monthly Assignment only if `allocation.mainTeacherId` is theirs; semester must be in the allocation's `semesters`.
 - One assignment per allocation + semester + calendar month + academic year (duplicate → 409).
 
-**Effective categories** = subject `defaultCategories` − `removedCategoryIds` + `categoriesOverride`. At least one category must remain. A category can't be in both override and removed.
+**Effective categories** are resolved from subject `defaultCategories` − `removedCategoryIds` + `categoriesOverride` when an assignment is created or its categories are edited, then stored in `effectiveCategoriesSnapshot`. At least one category must remain. A category can't be in both override and removed. Later subject-default changes do not alter the snapshot.
 
 **Assignment status:** `pending` → `completed`. A completed assignment cannot be edited or shared (but unsharing is allowed).
 
@@ -157,7 +157,7 @@ All collections keep `_id` + Mongoose timestamps. Model names: `User`, `Teacher`
 
 **subjectAllocations** — `subjectId`, `classId`, `sectionIds[]`(≥1), `semesters[]`(1|2, default `[1,2]`), `mainTeacherId`, `isActive`.
 
-**subjectAssignments** — `allocationId`, `semester`(1|2), `calendarMonth`(1–12), `academicYear`, `mainTeacherId`(snapshot), `sharedToTeacherId`, `sharedUntil`, `sharedBy`(→User), `categoriesOverride[{categoryId,maxMarks,order}]`, `removedCategoryIds[]`, `status`(`pending|completed`), `isActive`. Unique on allocation + semester + month + year.
+**subjectAssignments** — `allocationId`, `semester`(1|2), `calendarMonth`(1–12), `academicYear`, `mainTeacherId`(snapshot), `sharedToTeacherId`, `sharedUntil`, `sharedBy`(→User), `categoriesOverride[{categoryId,maxMarks,order}]`, `removedCategoryIds[]`, required `effectiveCategoriesSnapshot[{categoryId,name,maxMarks,order}]`, `status`(`pending|completed`), `isActive`. Unique on allocation + semester + month + year.
 
 **lessons** — `subjectId`, `name`, `shortName`, `order`(1–6), `semester`(1|2), `categories[{ categoryId, name, maxMarks, type, timeGuide[{ marks, maxTime }] }]`, `totalMax`, `isActive`. Category names/types and time guides are lesson snapshots. Unique on `subjectId + semester + order` among non-deleted Lessons.
 

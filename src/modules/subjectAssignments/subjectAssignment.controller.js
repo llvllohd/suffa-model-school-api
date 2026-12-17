@@ -7,6 +7,7 @@ const paginate = require('@/utils/paginate');
 const {
   validateAndNormalizeCategoriesOverride,
   getEffectiveCategoryCount,
+  buildEffectiveCategoriesSnapshot,
   checkMonthOverlap,
   isShareExpired,
   formatAssignment,
@@ -47,6 +48,14 @@ exports.createSubjectAssignment = async (req, res, next) => {
   if (getEffectiveCategoryCount(subjectDefaults, normalized ?? [], removed ?? []) === 0) {
     return next(new ApiError('At least one category is required', 400));
   }
+  const effectiveCategoriesSnapshot = await buildEffectiveCategoriesSnapshot(
+    subjectDefaults,
+    normalized ?? [],
+    removed ?? [],
+  );
+  if (effectiveCategoriesSnapshot.length === 0) {
+    return next(new ApiError('At least one category is required', 400));
+  }
 
   await checkMonthOverlap(allocationId, semester, calendarMonth, academicYear);
 
@@ -61,6 +70,7 @@ exports.createSubjectAssignment = async (req, res, next) => {
       mainTeacherId: allocation.mainTeacherId, // SNAPSHOT
       categoriesOverride: normalized ?? [],
       removedCategoryIds: removed ?? [],
+      effectiveCategoriesSnapshot,
     });
     const assignment = await getFormattedAssignmentById(created._id);
     return ApiResponse.send(res, 201, { assignment }, 'Monthly assignment created successfully');
@@ -181,8 +191,17 @@ exports.updateSubjectAssignment = async (req, res, next) => {
     if (getEffectiveCategoryCount(subjectDefaults, normalized ?? [], removed ?? []) === 0) {
       return next(new ApiError('At least one category is required', 400));
     }
+    const effectiveCategoriesSnapshot = await buildEffectiveCategoriesSnapshot(
+      subjectDefaults,
+      normalized ?? [],
+      removed ?? [],
+    );
+    if (effectiveCategoriesSnapshot.length === 0) {
+      return next(new ApiError('At least one category is required', 400));
+    }
     assignment.categoriesOverride = normalized ?? [];
     assignment.removedCategoryIds = removed ?? [];
+    assignment.effectiveCategoriesSnapshot = effectiveCategoriesSnapshot;
   }
   // Status change is still allowed even when MarkSheets exist
   // Example: pending -> completed after marks are entered

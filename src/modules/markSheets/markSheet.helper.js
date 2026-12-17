@@ -4,35 +4,28 @@ const ApiError = require('@/utils/apiError');
 const { formatTeacher } = require('../teachers/teacher.helper');
 
 // Build effective categories map - categoryId -> { name, maxMarks, order }
-// Uses subject defaults - removed + categoriesOverride
+// Marks always use the category snapshot captured by the assignment.
 const getAssignmentEffectiveMap = async (assignmentId, { allowCompleted = false, session = null } = {}) => {
   const assignment = await SubjectAssignment.findOne({ _id: assignmentId, isActive: true })
     .session(session)
     .populate('allocationId', 'subjectId classId sectionIds semesters')
-    .populate({
-      path: 'allocationId.subjectId',
-      select: 'defaultCategories',
-      populate: { path: 'defaultCategories.categoryId', select: 'name', match: { isActive: true } },
-    })
-    .populate({ path: 'categoriesOverride.categoryId', select: 'name', match: { isActive: true } })
     .lean();
 
   if (!assignment) throw new ApiError('Assignment not found', 404);
   if (!allowCompleted && assignment.status === 'completed') throw new ApiError('Completed assignment marks cannot be edited', 400);
 
-  const subjectDefaults = (assignment.allocationId?.subjectId?.defaultCategories || []).filter((c) => c.categoryId);
-  const removedIds = new Set((assignment.removedCategoryIds || []).map((id) => String(id?._id || id)));
-
   const map = new Map();
-  subjectDefaults.forEach((c) => {
-    const id = String(c.categoryId?._id || c.categoryId);
-    if (removedIds.has(id)) return;
-    map.set(id, { categoryId: c.categoryId?._id || c.categoryId, name: c.categoryId?.name, maxMarks: c.maxMarks, order: c.order });
-  });
-  (assignment.categoriesOverride || []).forEach((c) => {
-    if (!c.categoryId) return;
-    const id = String(c.categoryId?._id || c.categoryId);
-    map.set(id, { categoryId: c.categoryId?._id || c.categoryId, name: c.categoryId?.name, maxMarks: c.maxMarks, order: c.order });
+  if (!Array.isArray(assignment.effectiveCategoriesSnapshot)) {
+    throw new ApiError('Assignment category snapshot is missing', 500);
+  }
+  assignment.effectiveCategoriesSnapshot.forEach((category) => {
+    const id = String(category.categoryId);
+    map.set(id, {
+      categoryId: category.categoryId,
+      name: category.name,
+      maxMarks: category.maxMarks,
+      order: category.order,
+    });
   });
 
   return { assignment, effectiveMap: map };

@@ -74,15 +74,17 @@ exports.deleteCategory = async (req, res, next) => {
 
   // USED check - Category in use cannot be deleted, otherwise history breaks
   // 1. Subject defaults - Subject.defaultCategories.categoryId
-  //    Assignment effectiveCategories are derived from Subject defaults,
-  //    so deleting a default category would corrupt past Assignments too.
-  // 2. Assignment overrides / removed - categoriesOverride.categoryId, removedCategoryIds
+  // 2. Assignment category references - snapshot, overrides, and removals
   // 3. MarkSheet - marks.categoryId (entered marks reference this category)
   const [usedInSubject, usedInAssignment, usedInMarkSheet, usedInLesson] = await Promise.all([
     Subject.findOne({ 'defaultCategories.categoryId': category._id, isActive: true }).lean(),
     SubjectAssignment.findOne({
       isActive: true,
-      $or: [{ 'categoriesOverride.categoryId': category._id }, { removedCategoryIds: category._id }],
+      $or: [
+        { 'effectiveCategoriesSnapshot.categoryId': category._id },
+        { 'categoriesOverride.categoryId': category._id },
+        { removedCategoryIds: category._id },
+      ],
     }).lean(),
     MarkSheet.findOne({ 'marks.categoryId': category._id }).lean(),
     Lesson.findOne({ 'categories.categoryId': category._id, isActive: true }).lean(),

@@ -211,7 +211,7 @@ Allocation shape: `{ _id, subject: {_id,name}, class: {_id,name}, sections: [{_i
 | `POST /subject-assignments/:id/share` | Admin, Main Teacher | `{ sharedToTeacherId, sharedUntil? }`; teacher ID ObjectId; optional future date. Cannot share completed assignment, to main teacher, or to self. Recipient must be active. | `200`, `{ assignment }`. |
 | `POST /subject-assignments/:id/unshare` | Admin, Main Teacher or original sharer | ObjectId param; no body. | `200`, `data: null`. |
 
-Assignment shape includes `{ _id, allocation, semester, calendarMonth, monthLabel, academicYear, status, isActive, sharedUntil, subject, mainTeacher, sharedToTeacher, sharedBy, categoriesOverride, removedCategoryIds, effectiveCategories }`. `effectiveCategories` is sorted `{ categoryId, name, maxMarks, order }[]`; use it rather than subject defaults.
+Assignment shape includes `{ _id, allocation, semester, calendarMonth, monthLabel, academicYear, status, isActive, sharedUntil, subject, mainTeacher, sharedToTeacher, sharedBy, categoriesOverride, removedCategoryIds, effectiveCategories }`. `effectiveCategories` is sorted `{ categoryId, name, maxMarks, order }[]`; use it rather than subject defaults. Effective categories are snapshotted when an assignment is created and when its category settings are changed, so later subject-default edits do not affect the assignment or its marks.
 
 ## Mark sheets and progress reports
 
