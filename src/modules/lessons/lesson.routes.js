@@ -21,7 +21,7 @@ const asyncHandlerMiddleware = require('@/middlewares/asyncHandler.middleware');
 router.post(
   '/',
   isAuthenticatedUser,
-  authorizeRoles('admin'),
+  authorizeRoles('admin', 'teacher'),
   validate(createLessonSchema),
   asyncHandlerMiddleware(createLesson),
 );
@@ -45,7 +45,7 @@ router.get(
 router.patch(
   '/:id',
   isAuthenticatedUser,
-  authorizeRoles('admin'),
+  authorizeRoles('admin', 'teacher'),
   validate(lessonParamsSchema, 'params'),
   validate(updateLessonSchema),
   asyncHandlerMiddleware(updateLesson),
@@ -54,7 +54,7 @@ router.patch(
 router.delete(
   '/:id',
   isAuthenticatedUser,
-  authorizeRoles('admin'),
+  authorizeRoles('admin', 'teacher'),
   validate(lessonParamsSchema, 'params'),
   asyncHandlerMiddleware(deleteLesson),
 );

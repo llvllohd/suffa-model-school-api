@@ -19,6 +19,8 @@ const timeGuideSchema = new mongoose.Schema(
   { _id: false },
 );
 
+// Same shape as Subject.defaultCategories, plus timeGuide.
+// Name and type live on Category and are read through populate.
 const lessonCategorySchema = new mongoose.Schema(
   {
     categoryId: {
@@ -26,22 +28,18 @@ const lessonCategorySchema = new mongoose.Schema(
       ref: 'Category',
       required: [true, 'Category id is required'],
     },
-    name: {
-      type: String,
-      required: [true, 'Category name is required'],
-      trim: true,
-    },
     maxMarks: {
       type: Number,
       required: [true, 'Max Marks is required'],
       min: [0.1, 'Max Marks must be greater than 0'],
       max: [1000, 'Max Marks cannot exceed 1000'],
     },
-    type: {
-      type: String,
-      enum: { values: ['time', 'marks'], message: 'Category type must be time or marks' },
-      required: [true, 'Category type is required'],
+    order: {
+      type: Number,
+      required: [true, 'Order is required'],
+      min: [1, 'Order must be at least 1'],
     },
+    // Only meaningful when the Category type is time.
     timeGuide: {
       type: [timeGuideSchema],
       default: [],
@@ -82,6 +80,20 @@ const lessonSchema = new mongoose.Schema(
       required: [true, 'Semester is required'],
       enum: { values: [1, 2], message: 'Semester must be 1 or 2' },
     },
+    // Planned month for this Lesson. It is a label, not a lock.
+    // A Lesson may run past its month, Maths in particular.
+    calendarMonth: {
+      type: Number,
+      required: [true, 'Calendar month is required'],
+      min: [1, 'Calendar month must be between 1 and 12'],
+      max: [12, 'Calendar month must be between 1 and 12'],
+    },
+    academicYear: {
+      type: Number,
+      required: [true, 'Academic year is required'],
+      min: [2000, 'Academic year is invalid'],
+      max: [2100, 'Academic year is invalid'],
+    },
     categories: {
       type: [lessonCategorySchema],
       default: [],
@@ -105,10 +117,12 @@ const lessonSchema = new mongoose.Schema(
 
 lessonSchema.plugin(softDelete);
 
+// Academic year is part of the key so next year's L1 does not clash with this year's.
 lessonSchema.index(
-  { subjectId: 1, semester: 1, order: 1 },
+  { subjectId: 1, semester: 1, order: 1, academicYear: 1 },
   { unique: true, partialFilterExpression: { isDeleted: false } },
 );
 lessonSchema.index({ subjectId: 1, semester: 1, isActive: 1 });
+lessonSchema.index({ academicYear: 1, calendarMonth: 1, isActive: 1 });
 
 module.exports = mongoose.model('Lesson', lessonSchema);

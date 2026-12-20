@@ -56,6 +56,32 @@ const toOptionalFields = (source, fields) => {
   return out;
 };
 
+// Populated ref with extra fields - subject in lesson needs displayName / code
+const toRefWith = (val, fields) => {
+  if (!val) return null;
+  if (typeof val === 'object') {
+    return { _id: val._id, name: val.name, ...toOptionalFields(val, fields) };
+  }
+  return { _id: val, name: null };
+};
+
+// Category rows shared by Subject defaults and Lesson categories.
+// Name and type come from populate, they are not stored on the row.
+// timeGuide only exists on Lesson rows, so it is added only when present.
+const formatCategoryRows = (rows) =>
+  (rows || [])
+    .filter((item) => item.categoryId && item.categoryId.name)
+    .map((item) => ({
+      categoryId: item.categoryId._id,
+      name: item.categoryId.name,
+      ...toOptionalFields(item.categoryId, ['fullForm']),
+      type: item.categoryId.type,
+      maxMarks: item.maxMarks,
+      order: item.order,
+      ...(item.timeGuide !== undefined ? { timeGuide: item.timeGuide || [] } : {}),
+    }))
+    .sort((a, b) => a.order - b.order);
+
 const sanitizeMasterRecord = (record, resource) => {
   if (!record) return null;
   const r = record.toObject ? record.toObject() : { ...record };
@@ -66,11 +92,7 @@ const sanitizeMasterRecord = (record, resource) => {
       name: r.name,
       ...toOptionalFields(r, ['displayName', 'code']),
       isActive: r.isActive,
-      defaultCategories: (r.defaultCategories || []).map((item) => ({
-        categoryId: item.categoryId,
-        maxMarks: item.maxMarks,
-        order: item.order,
-      })),
+      defaultCategories: formatCategoryRows(r.defaultCategories),
     };
   }
 
@@ -96,8 +118,26 @@ const sanitizeMasterRecord = (record, resource) => {
     return {
       _id: r._id,
       name: r.name,
-      classId: r.classId,
+      // One class per section - singular name, object inside
+      class: toRef(r.classId),
       ...toOptionalFields(r, ['studentCount']),
+      isActive: r.isActive,
+    };
+  }
+
+  if (resource === 'lesson') {
+    return {
+      _id: r._id,
+      // One subject per lesson - singular name, object inside
+      subject: toRefWith(r.subjectId, ['displayName', 'code']),
+      name: r.name,
+      shortName: r.shortName,
+      order: r.order,
+      semester: r.semester,
+      calendarMonth: r.calendarMonth,
+      academicYear: r.academicYear,
+      categories: formatCategoryRows(r.categories),
+      totalMax: r.totalMax,
       isActive: r.isActive,
     };
   }
