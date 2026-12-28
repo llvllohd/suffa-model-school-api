@@ -2,12 +2,12 @@
 
 ## Project Overview
 
-REST API backend for **SUFFAH MODEL SCHOOL** — a school management system covering students, teachers, subject allocation, monthly mark entry, attendance, progress reports and role-based dashboards. Consumed by a Nuxt 4 + Pinia + Tailwind PWA (separate repo).
+REST API backend for **SUFFAH MODEL SCHOOL** — a school management system covering students, teachers, subject allocation, Lessons and lesson marks, attendance, formative/semester reports and role-based dashboards. Consumed by a Nuxt 4 + Pinia + Tailwind PWA (separate repo).
 
 Stack: Node.js + Express 4 + MongoDB (Mongoose 8) + **Zod v4** for validation. No TypeScript. CommonJS modules. Path alias `@/` → `src/` (via `module-alias`, see `_moduleAliases` in package.json).
 
-Spec files in the repo root (read before changing models, permissions or business rules):
-- `suffa.context.md` — domain + backend spec. Part A: roles, permission table, data model, allocation/assignment/sharing rules, flows, API contract. Part B: structure, auth flow, conventions, full endpoint/body reference, env. Follows the code where the original design drifted (see its §16).
+Spec files in `.claude/` (read before changing models, permissions or business rules):
+- `suffa.context.md` — domain + backend spec. Part A: roles, permission table, data model, Lesson/mark rules, flows, API contract. Part B: structure, auth flow, conventions, endpoint reference, env.
 - `suffa.api.md` — frontend-facing reference for mounted API endpoints, requests, validation, and responses.
 
 When you change behaviour, models or endpoints, update the matching spec file(s) too.
@@ -33,9 +33,10 @@ src/
 │   ├── categories/ classes/ sections/ subjects/
 │   ├── teachers/ students/ # Profile collections linked to users via userId
 │   ├── subjectAllocations/ # Long-term: subject + class + sections + semesters + main teacher
-│   ├── subjectAssignments/ # Monthly assignment created from an allocation; share/unshare
-│   ├── markSheets/         # Bulk upsert + read marks
-│   ├── progressReports/    # Per-student and per-class reports (computed)
+│   ├── lessons/            # Scoped Lesson definitions and category snapshots
+│   ├── lessonMarks/        # Bulk upsert + merged Lesson-mark screen
+│   ├── progressReports/    # Formative and FA/SA calculations
+│   ├── semesterReports/    # Saved remarks/achievements and PDF reports
 │   ├── studentAttendance/  # Teacher takes; admin/teacher/student view
 │   ├── teacherAttendance/  # Admin takes; teacher views own
 │   └── dashboard/          # admin / teacher / student dashboards
@@ -78,12 +79,10 @@ All prefixed `/api/v1`. Health check: `GET /health` (unprefixed). Every route ex
 | `/students` | `PATCH /:id`, `PATCH /:id/status`, `DELETE /:id` (soft), `POST /:id/restore` | admin |
 | `/subject-allocations` | `POST /`, `PATCH /:id`, `DELETE /:id` | admin |
 | `/subject-allocations` | `GET /`, `GET /:id` | admin, teacher |
-| `/subject-assignments` | `POST /`, `GET /`, `GET /:id`, `PATCH /:id`, `POST /:id/share`, `POST /:id/unshare` | admin, teacher (teacher: own only) |
-| `/subject-assignments` | `DELETE /:id` | admin |
-| `/mark-sheets` | `POST /bulk` | teacher |
-| `/mark-sheets` | `GET /`, `GET /:id` | admin, teacher, student (own) |
-| `/progress-reports` | `GET /` | admin, teacher, student (own) |
-| `/progress-reports` | `GET /class` | admin, teacher |
+| `/lessons` | `POST /`, `GET /`, `GET /:id`, `PATCH /:id`, `DELETE /:id` | admin, allocated teacher |
+| `/lesson-marks` | `GET /merged`, `POST /bulk`, `GET /suggest` | admin, teacher |
+| `/progress-reports` | `GET /formative`, `GET /fa-semester` | admin, teacher |
+| `/semester-reports` | `GET /`, `POST /`, `GET /pdf` | admin, class teacher |
 | `/student-attendance` | `POST /` (upsert) | teacher |
 | `/student-attendance` | `GET /`, `GET /:id` | admin, teacher |
 | `/student-attendance` | `GET /summary` | admin, teacher, student |
@@ -97,17 +96,16 @@ Declare static paths (`/my`, `/summary`, `/class`, `/bulk`) before `/:id` routes
 
 ## Domain Rules (see suffa.context.md for full detail)
 
-- **Two-layer assignment**: `SubjectAllocation` (who teaches what to whom, whole year; sections can't change once assignments exist) → `SubjectAssignment` (one per allocation + semester + calendarMonth + academicYear). Assignment snapshots `mainTeacherId` from the allocation; later allocation changes don't alter old assignments.
-- **Effective categories** = subject `defaultCategories` − `removedCategoryIds` + `categoriesOverride`, resolved and stored as an assignment snapshot. Later subject-default edits do not affect existing assignments or their marks. Frontend uses the assignment's `effectiveCategories`, never live defaults for marks.
-- **Sharing** lives on the assignment (`sharedToTeacherId`, `sharedUntil`, `sharedBy`), not the allocation.
-- **MarkSheet**: one doc per student per assignment/month/semester with all category marks in an array; `total`/`totalMax` computed. `month` is `"YYYY-MM"`. Entered via `POST /mark-sheets/bulk` by teacher only. Marks are history — never delete.
+- **SubjectAllocation** authorizes who teaches a subject in each class/section/semester; it is separate from the Lesson scope.
+- **Lesson**: subject + 1–6 order + semester + academic year + calendar month + class/section scope + category snapshots. Empty `classIds` means all classes; empty `sectionIds` means all sections of selected classes.
+- **LessonMark**: one record per student per Lesson; category marks are a map keyed by category ID. `total` and `status` are backend-computed. Marks are history — never delete.
+- **Semester stages**: Semester 1 uses FA1/FA2/SA1; Semester 2 uses FA3/FA4/SA2. FA stages scale lesson totals to 10; SA stages scale to 30; aggregate max is 50.
 - **Attendance access**: teachers take/view student attendance only for class+sections in their `Teacher.attendanceAssignments` (admin-set via `PATCH /teachers/:id`); SubjectAllocation is not used. Write body is `classId, sectionId, date, records`.
 - **Attendance**: one doc per class+section+day (student) or per day (teacher); `date` is a `"YYYY-MM-DD"` string; status `Present`/`Absent` (capitalized), default Present; totals computed.
-- **Soft delete only** via the shared plugin `src/utils/softDelete.plugin.js` (User, categories, classes, sections, subjects, allocations, assignments). Call `doc.softDelete(req.user.id)` — never set `isActive = false` by hand. It sets `isDeleted/deletedAt/deletedBy` and `isActive=false`; `restore()` clears them (stays inactive). Deleted rows are hidden by a default query scope; opt in with `.setOptions({ withDeleted: true })` / populate `options: { withDeleted: true }` — **history views must do this** so old records keep deleted teachers'/students' names. Unique indexes are partial on `isDeleted: false`. Active counts use `userId?.isActive === true`.
-- These fields are not universal: `Teacher`/`Student` profile documents have neither `isActive` nor soft-delete fields; their linked `User` owns that state. `MarkSheet`, `StudentAttendance`, and `TeacherAttendance` have neither. Do not add these fields or filters to those models without a domain requirement.
-- Block delete if the record is referenced (allocation with assignments, assignment with mark sheets, etc.) and tell the user to deactivate instead. Dropdown/list queries for new entries filter `isActive: true`.
+- **Soft delete only** via the shared plugin `src/utils/softDelete.plugin.js` (User, categories, classes, sections, subjects, allocations, Lessons). Call `doc.softDelete(req.user.id)` — never set `isActive = false` by hand. It sets `isDeleted/deletedAt/deletedBy` and `isActive=false`; `restore()` clears them (stays inactive). Deleted rows are hidden by a default query scope; opt in with `.setOptions({ withDeleted: true })` / populate `options: { withDeleted: true }` — **history views must do this** so old records keep deleted names. Unique indexes are partial on `isDeleted: false`. Active counts use `userId?.isActive === true`.
+- These fields are not universal: `Teacher`/`Student` profile documents have neither `isActive` nor soft-delete fields; their linked `User` owns that state. `LessonMark`, `StudentAttendance`, `TeacherAttendance`, and `SemesterReport` have neither. Do not add these fields or filters to those models without a domain requirement.
+- Block delete if the record is referenced (for example, a Lesson with existing marks) and tell the user to deactivate instead. Dropdown/list queries for new entries filter `isActive: true`.
 - Existing DBs: run `node seeds/migrate.softDelete.js` once before deploying this change.
-- Assignment categories can't change once mark sheets exist.
 
 ## Key Conventions
 

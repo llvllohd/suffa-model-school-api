@@ -16,8 +16,15 @@ const semesterField = z.coerce
   .min(1, 'Semester must be 1 or 2')
   .max(2, 'Semester must be 1 or 2');
 
+const academicYearField = z.coerce
+  .number({ error: () => 'Academic year must be a number' })
+  .int('Academic year must be a whole number')
+  .min(2000, 'Academic year is invalid')
+  .max(2100, 'Academic year is invalid');
+
 const textField = (label, max) =>
-  z.string({ error: () => `${label} must be a string` })
+  z
+    .string({ error: () => `${label} must be a string` })
     .trim()
     .max(max, `${label} cannot exceed ${max} characters`);
 
@@ -27,6 +34,7 @@ const semesterReportQuerySchema = z
     sectionId: objectIdField('Section id'),
     studentId: objectIdField('Student id'),
     semester: semesterField,
+    academicYear: academicYearField,
   })
   .strict();
 
@@ -36,6 +44,7 @@ const saveSemesterReportSchema = z
     classId: objectIdField('Class id'),
     sectionId: objectIdField('Section id'),
     semester: semesterField,
+    academicYear: academicYearField,
     remarks: textField('Remarks', 2000).optional().default(''),
     achievements: textField('Achievements', 2000).optional().default(''),
     status: z.enum(['draft', 'final'], { error: () => 'Status must be draft or final' }).optional(),

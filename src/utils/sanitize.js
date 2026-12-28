@@ -20,6 +20,15 @@ const toRef = (val) => {
   return { _id: val, name: null };
 };
 
+// List of populated refs - used for lesson classes and sections
+// Empty array is meaningful for lesson scope, it means all
+const toRefList = (vals) => (vals || []).map((val) => toRef(val)).filter(Boolean);
+
+// Plain id list from populated docs or ObjectIds
+// Frontend edit form needs ids, display screen needs names above
+const toIdList = (vals) =>
+  (vals || []).map((val) => (typeof val === 'object' ? val._id : val)).filter(Boolean);
+
 const sanitizeProfile = (profile) => {
   if (!profile) return null;
   const p = profile.toObject ? profile.toObject() : { ...profile };
@@ -34,6 +43,17 @@ const sanitizeProfile = (profile) => {
   // rollNumber, admissionNumber, guardianName, guardianPhone, qualification etc. come from here
   for (const [key, value] of Object.entries(rest)) {
     if (value !== null && value !== undefined) out[key] = value;
+  }
+
+  // Flatten attendance assignments and include class/section names
+  if (Array.isArray(rest.attendanceAssignments)) {
+    out.attendanceAssignments = rest.attendanceAssignments.map((assignment) => ({
+      classId: assignment.classId?._id || assignment.classId || null,
+      className: assignment.classId?.name || null,
+      sectionId: assignment.sectionId?._id || assignment.sectionId || null,
+      sectionName: assignment.sectionId?.name || null,
+      isClassTeacher: !!assignment.isClassTeacher,
+    }));
   }
 
   if (classId !== undefined) out.class = toRef(classId);
@@ -136,6 +156,15 @@ const sanitizeMasterRecord = (record, resource) => {
       semester: r.semester,
       calendarMonth: r.calendarMonth,
       academicYear: r.academicYear,
+      // Lesson scope for display - names with ids
+      // Empty classes array means all classes
+      // Empty sections array means all sections
+      classes: toRefList(r.classIds),
+      sections: toRefList(r.sectionIds),
+      // Lesson scope for edit form - plain ids only
+      // Same empty array meaning as above
+      classIds: toIdList(r.classIds),
+      sectionIds: toIdList(r.sectionIds),
       categories: formatCategoryRows(r.categories),
       totalMax: r.totalMax,
       isActive: r.isActive,

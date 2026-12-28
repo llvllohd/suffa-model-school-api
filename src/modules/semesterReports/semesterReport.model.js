@@ -22,6 +22,12 @@ const semesterReportSchema = new mongoose.Schema(
       required: [true, 'Semester is required'],
       enum: { values: [1, 2], message: 'Semester must be 1 or 2' },
     },
+    academicYear: {
+      type: Number,
+      required: [true, 'Academic year is required'],
+      min: [2000, 'Academic year is invalid'],
+      max: [2100, 'Academic year is invalid'],
+    },
     remarks: {
       type: String,
       trim: true,
@@ -43,6 +49,7 @@ const semesterReportSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-semesterReportSchema.index({ studentId: 1, semester: 1 }, { unique: true });
+// One saved report per student, per semester, per academic year.
+semesterReportSchema.index({ studentId: 1, semester: 1, academicYear: 1 }, { unique: true });
 
 module.exports = mongoose.model('SemesterReport', semesterReportSchema);

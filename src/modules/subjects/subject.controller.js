@@ -135,7 +135,7 @@ exports.deleteSubject = async (req, res, next) => {
   }
 
   // BLOCK - Subject is used in an active Allocation or a Lesson
-  // Deleting would orphan the Allocation, its MarkSheets and Lessons
+  // Deleting would orphan the Allocation, its Lesson marks and Lessons
   const [usedInAllocation, usedInLesson] = await Promise.all([
     SubjectAllocation.exists({ subjectId: subject._id, isActive: true }),
     Lesson.exists({ subjectId: subject._id, isActive: true }),

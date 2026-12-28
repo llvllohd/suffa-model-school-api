@@ -17,7 +17,7 @@ Part B — Backend: §11 Structure & Pipeline · §12 Auth · §13 Conventions �
 
 ## 1. System Overview
 
-School management system for one school: students, teachers, subject teaching assignments, monthly marks, daily attendance, progress reports.
+School management system for one school: students, teachers, subject teaching allocations, Lesson marks, daily attendance, formative reports and semester reports.
 
 | Part | Tech |
 |------|------|
@@ -26,7 +26,7 @@ School management system for one school: students, teachers, subject teaching as
 | Database | MongoDB Atlas free M0 (512 MB). ~300 students ≈ 17 MB/year, so the free tier lasts decades |
 | Auth | JWT access (15m) + refresh (7d) in HttpOnly cookies |
 
-**In one line:** Admin creates Allocations. Admin + main teacher create Monthly Assignments. Teachers fill marks and student attendance. If a teacher is absent, the main teacher or admin shares that Monthly Assignment with another teacher. Admin takes teacher attendance daily. Student and parent share one login to see their progress report and attendance. One student = one mark entry per assignment/month; one class-section + one day = one attendance entry.
+**In one line:** Admin creates SubjectAllocations. Admin or an allocated teacher creates scoped Lessons. Teachers enter category or time-based marks per student per Lesson. The backend computes Lesson totals, formative stages, FA/SA aggregates and semester totals. Admin takes teacher attendance; assigned teachers take student attendance. Student and parent share one login. One student = one mark record per Lesson; one class-section + one day = one attendance record.
 
 ---
 
@@ -39,7 +39,7 @@ School management system for one school: students, teachers, subject teaching as
 | `student` | Student / parent | `users` + `students` profile. Student and parent use the **same** login. No separate parent account |
 
 - Role values are **lowercase** everywhere (DB, JWT, API). The UI may display them capitalized.
-- "Main teacher" and "shared teacher" are **not** roles — both are `teacher`. They are relationships on a Monthly Assignment.
+- "Main teacher" is a relationship on `SubjectAllocation`; it is not a separate role.
 
 ### 2.1 Permission table
 
@@ -48,17 +48,15 @@ School management system for one school: students, teachers, subject teaching as
 | Create users (admin/teacher/student) | ✅ | ❌ | ❌ |
 | Manage classes, sections, subjects, categories | ✅ | ❌ (read only) | ❌ |
 | Create / edit / delete Allocation | ✅ | ❌ (read only) | ❌ |
-| Create Monthly Assignment | ✅ | ✅ own allocation only | ❌ |
-| Update Monthly Assignment (categories, status) | ✅ | ✅ own (main teacher) only | ❌ |
-| Delete Monthly Assignment | ✅ | ❌ | ❌ |
-| Share / unshare Monthly Assignment | ✅ | ✅ own only (no chain share) | ❌ |
-| Fill marks | ❌ | ✅ | ❌ |
-| View marks | ✅ all | ✅ own classes | ✅ own only |
+| Create Lesson | ✅ | ✅ allocated subject/class/section scope only | ❌ |
+| Update/delete Lesson | ✅ | ✅ allocated scope; delete blocked after marks | ❌ |
+| Enter/view Lesson marks | ✅ all | ✅ matching allocation/scope | ❌ |
+| View own Lesson marks/report | ❌ | ❌ | ✅ |
 | Take student attendance | ❌ | ✅ | ❌ |
 | View student attendance | ✅ all | ✅ assigned class-sections | ✅ own only |
 | Take teacher attendance | ✅ | ❌ | ❌ |
 | View teacher attendance | ✅ all | ✅ own only | ❌ |
-| View progress report | ✅ | ✅ own classes | ✅ own only |
+| View formative/semester report | ✅ | ✅ subject allocation or class-teacher rules | ❌ |
 | Dashboard | admin dashboard | teacher dashboard | student dashboard |
 
 Permission checks use `role` from the JWT, never the `teachers`/`students` table. Students can only view; they can never edit anything.
@@ -100,50 +98,47 @@ classes 1──< subjectAllocations  sections >──< subjectAllocations (secti
 subjects 1──< subjectAllocations teachers 1──< subjectAllocations (mainTeacherId)
 categories >──< subjects (defaultCategories[])
 
-subjectAllocations 1──< subjectAssignments (allocationId)
-teachers 1──< subjectAssignments (mainTeacherId snapshot / sharedToTeacherId)
-categories >──< subjectAssignments (effective-category snapshot / overrides / removals)
-
-subjectAssignments 1──< markSheets     students 1──< markSheets
+subjects 1──< lessons  categories >──< lessons (category snapshots + timeGuide)
+lessons 1──< lessonMarks     students 1──< lessonMarks
 classes+sections 1──< studentAttendance (per day; records[] of students)
 teacherAttendance (per day; records[] of teachers)
 ```
 
-Relationships store IDs. Explicit snapshots preserve historical values where needed, including assignment categories and mark-sheet maximum marks.
+Relationships store IDs. Lessons snapshot category IDs/names, maximum marks and time guides. LessonMarks snapshot class/section/subject/semester/academic year.
 
 ---
 
-## 5. Allocation vs Monthly Assignment
+## 5. Allocation and Lesson Model
 
 | Layer | Meaning | Created by | Lifetime |
 |-------|---------|------------|----------|
-| **Allocation** | Who teaches what to whom: subject + class + sections + semesters + main teacher | Admin | Whole year / long term |
-| **Monthly Assignment** | What is taught *this month*: allocation + semester + calendar month + academic year + categories | Admin or the allocation's main teacher | One month |
+| **SubjectAllocation** | Who teaches a subject to which class/sections and semesters | Admin | Whole year / long term |
+| **Lesson** | One teaching/assessment entry, including category/max/time-guide snapshots and class/section scope | Admin or allocated teacher | One academic year/month/semester record |
 
-Marks are filled against the **Monthly Assignment**, never the Allocation. Sharing is on the Monthly Assignment.
+Marks are filled against a Lesson, not an allocation.
 
 **Flow**
-1. Admin creates an Allocation once (e.g. English – Class 1 – [A, B] – Ms. Aisha – Sem 1, 2).
-2. Admin or main teacher creates a Monthly Assignment for a semester/month/year (categories default from the subject).
-3. Teacher fills marks for that assignment.
+1. Admin creates a SubjectAllocation (for example, English – Class 5 – [A, B] – Ms. Aisha – Sem 1, 2).
+2. Admin or the allocation's main teacher creates Lessons for a subject/semester/year.
+3. Teacher opens the merged Lesson screen for an allocated class/section and saves marks.
+4. Formative and semester reports derive calculations from LessonMarks.
 
-**Snapshot rule:** a Monthly Assignment copies `mainTeacherId` from the allocation and resolves its effective categories at creation. Changing the allocation's teacher or the subject's defaults later affects only *future* assignments; existing assignments and their marks keep their snapshots.
+**Lesson scope**
+- Empty `classIds` means all classes.
+- Empty `sectionIds` means all sections of the selected classes.
+- A section-specific Lesson requires class IDs and must select a section belonging to those classes.
+- The same subject/semester/order can exist for non-overlapping class/section scopes.
+- Teachers may manage only allocated, non-global scopes.
 
-**Allocation rules**
-- Same teacher → put all sections in one row (`sectionIds`); different teacher → separate rows (e.g. Class 1 [A, B] Aisha, Class 1 [C] Sana).
-- Sections/semesters can't change once Monthly Assignments exist — create a new allocation.
-- Teacher can create a Monthly Assignment only if `allocation.mainTeacherId` is theirs; semester must be in the allocation's `semesters`.
-- One assignment per allocation + semester + calendar month + academic year (duplicate → 409).
-
-**Effective categories** are resolved from subject `defaultCategories` − `removedCategoryIds` + `categoriesOverride` when an assignment is created or its categories are edited, then stored in `effectiveCategoriesSnapshot`. At least one category must remain. A category can't be in both override and removed. Later subject-default changes do not alter the snapshot.
-
-**Assignment status:** `pending` → `completed`. A completed assignment cannot be edited or shared (but unsharing is allowed).
+**Lesson locks**
+- Subject, semester, order, calendar month, academic year and category configuration cannot be changed after marks exist where the controller blocks them.
+- Soft delete is blocked while LessonMarks exist.
 
 ---
 
 ## 6. Data Model
 
-All collections keep `_id` + Mongoose timestamps. Model names: `User`, `Teacher`, `Student`, `Class`, `Section`, `Subject`, `Category`, `SubjectAllocation`, `SubjectAssignment`, `Lesson`, `MarkSheet`, `StudentAttendance`, `TeacherAttendance`. Every ref to users is `'User'` (there is no `Auth` model).
+All collections keep `_id` + Mongoose timestamps. Model names: `User`, `Teacher`, `Student`, `Class`, `Section`, `Subject`, `Category`, `SubjectAllocation`, `Lesson`, `LessonMark`, `SemesterReport`, `StudentAttendance`, `TeacherAttendance`. Every ref to users is `'User'` (there is no `Auth` model).
 
 **users** — `name`(2–50), `phone`(unique, login), `email`(unique, lowercase), `password`(bcrypt, `select:false`), `avatar{public_id,url}`, `role`(`admin|teacher|student`, default `student`), `isActive`, `lastLogin`, `loginAttempts`, `lockUntil`, `resetPasswordToken/Expire`, `resetPasswordOtp/OtpExpire` (hashed SHA-256), `refreshTokenVersion`(default 0). Soft-delete fields (shared plugin, §7): `isDeleted`(default false), `deletedAt`, `deletedBy`(→User). Unique indexes on phone and email are **partial on `isDeleted: false`**: a deleted user's phone/email can be reused, an inactive user's cannot.
 
@@ -157,25 +152,21 @@ All collections keep `_id` + Mongoose timestamps. Model names: `User`, `Teacher`
 
 **subjectAllocations** — `subjectId`, `classId`, `sectionIds[]`(≥1), `semesters[]`(1|2, default `[1,2]`), `mainTeacherId`, `isActive`.
 
-**subjectAssignments** — `allocationId`, `semester`(1|2), `calendarMonth`(1–12), `academicYear`, `mainTeacherId`(snapshot), `sharedToTeacherId`, `sharedUntil`, `sharedBy`(→User), `categoriesOverride[{categoryId,maxMarks,order}]`, `removedCategoryIds[]`, required `effectiveCategoriesSnapshot[{categoryId,name,maxMarks,order}]`, `status`(`pending|completed`), `isActive`. Unique on allocation + semester + month + year.
+**lessons** — `subjectId`, `name`, `shortName`, `order`(1–6), `semester`(1|2), `calendarMonth`(1–12), `academicYear`, `classIds[]`, `sectionIds[]`, `categories[{ categoryId, maxMarks, order, timeGuide[{ marks, maxTime }] }]`, `totalMax`, `isActive`. Empty class/section arrays mean global scope. Order uniqueness is enforced for overlapping scopes, not by a MongoDB-wide unique index.
 
-**lessons** — `subjectId`, `name`, `shortName`, `order`(1–6), `semester`(1|2), `categories[{ categoryId, name, maxMarks, type, timeGuide[{ marks, maxTime }] }]`, `totalMax`, `isActive`. Category names/types and time guides are lesson snapshots. Unique on `subjectId + semester + order` among non-deleted Lessons.
+**lessonMarks** — `studentId`, `classId`, `sectionId`, `subjectId`, `lessonId`, `semester`, `academicYear`, `categoryMarks` Map keyed by category ID (`{ marks?, time?, date? }`), `total`, `status`(`done|pending|not_started`), `updatedBy`. Unique on `lessonId + studentId`.
 
-**lessonEntries** — `studentId`, `classId`, `sectionId`, `subjectId`, `lessonId`, `semester`, dynamic `entries[{marks,time,date}]` keyed by category ID, `total`, `status`(`done|pending|not_started`), `updatedBy`. Unique on `lessonId + studentId`.
+**Formative reports** — read-only. `/progress-reports/formative` uses active Lessons for stage orders and category-level sums scaled to 10. `/progress-reports/fa-semester` uses semester Lesson groups to calculate FA/SA stages.
 
-**Lesson monthly reports** — read-only. They use LessonEntries for active Lessons in the semester selected by the report month, and the existing StudentAttendance records for the same month. Until an explicit month-to-Lesson mapping exists, January-June is mapped to Semester 1 and July-December to Semester 2.
+**FA/SA semester calculations** — Semester 1: FA1 = Lessons 1–2, FA2 = Lessons 3–4, SA1 = Lessons 5–6. Semester 2: FA3 = Lessons 1–2, FA4 = Lessons 3–4, SA2 = Lessons 5–6. Each stage scales to 10/10/30. Aggregate is null if any stage is incomplete; otherwise maximum 50.
 
-**FA/SA semester calculations** — read-only. FA1 = Lessons 1–2 scaled to 10, FA2 = Lessons 3–4 scaled to 10, SA1 = Lessons 5–6 scaled to 30. Each group returns `null` if a Lesson has no completed entry or `total` is `null`. Aggregate is `null` if any group is `null`; otherwise Aggregate = FA1 + FA2 + SA1, maximum 50.
-
-**semesterReports** — `studentId`, `classId`, `sectionId`, `semester`(1|2), `remarks`, `achievements`, `status`(`draft|final`). One stored row per student+semester; FA/SA values are computed and never stored.
-
-**markSheets** — `assignmentId`, `studentId`, `classId`, `sectionId`, `semester`, `monthKey`(`"YYYY-MM"`), `enteredByTeacherId`, `enteredAt`, `marks[{ categoryId, obtainedMarks, maxMarks }]`, `total`, `totalMax`. One doc per student, all categories inside. Unique on `assignmentId + studentId + monthKey + semester`; index `studentId + monthKey` for reports. `maxMarks` is a snapshot from the assignment — clients never send it.
+**semesterReports** — `studentId`, `classId`, `sectionId`, `semester`(1|2), `academicYear`, `remarks`, `achievements`, `status`(`draft|final`). One stored row per student+semester+academic year; FA/SA values are computed and never stored.
 
 **studentAttendance** — `classId`, `sectionId`, `date`(`"YYYY-MM-DD"`), `takenByTeacherId`, `records[{ studentId, status, reason }]`, `totalPresent`, `totalAbsent`. Unique on `classId + sectionId + date`.
 
 **teacherAttendance** — `date`(unique, `"YYYY-MM-DD"`), `takenByAdminId`(→User), `records[{ teacherId, status, reason }]`, `totalPresent`, `totalAbsent`.
 
-**Field scope:** `isActive` and the shared soft-delete fields (`isDeleted`, `deletedAt`, `deletedBy`) are present on `User`, `Class`, `Section`, `Category`, `Subject`, `SubjectAllocation`, `SubjectAssignment`, and `Lesson`. `Teacher` and `Student` profile documents do not have these fields; the linked `User` carries the status/deletion state. `LessonEntry`, `MarkSheet`, `StudentAttendance`, and `TeacherAttendance` have neither `isActive` nor soft-delete fields.
+**Field scope:** `isActive` and the shared soft-delete fields (`isDeleted`, `deletedAt`, `deletedBy`) are present on `User`, `Class`, `Section`, `Category`, `Subject`, `SubjectAllocation`, and `Lesson`. `Teacher` and `Student` profile documents do not have these fields; the linked `User` carries the status/deletion state. `LessonMark`, `SemesterReport`, `StudentAttendance`, and `TeacherAttendance` have neither `isActive` nor soft-delete fields.
 
 **Attendance statuses:** only `Present` and `Absent` (capitalized). No separate "Leave"; leave is `Absent` with a `reason` (optional, ≤200 chars). Default is Present — the teacher/admin only taps absentees.
 
@@ -188,34 +179,28 @@ Never hard-delete master data — it would break old marks, attendance and repor
 Industry-standard split: **status** (`isActive`, reversible) is separate from **soft delete** (`isDeleted`, `deletedAt`, `deletedBy`, restorable). Soft delete is one shared Mongoose plugin, `utils/softDelete.plugin.js`:
 - adds the three fields, `doc.softDelete(userId)` (also sets `isActive = false`) and `doc.restore()` (leaves `isActive = false`);
 - **default query scope**: `find`, `findOne`, `findOneAndUpdate`, `countDocuments`, `distinct`, `updateOne/Many` and `aggregate` skip deleted rows automatically (`isDeleted: { $ne: true }`);
-- opt in to deleted rows with `.setOptions({ withDeleted: true })`, or `options: { withDeleted: true }` inside a `populate`. **History views use this** (mark sheets, attendance, progress reports, allocation/assignment teachers) so a deleted teacher/student's name still shows on old records.
+- opt in to deleted rows with `.setOptions({ withDeleted: true })`, or `options: { withDeleted: true }` inside a `populate`. **History views use this** (LessonMarks, attendance and allocations) so a deleted teacher/student's name still shows on old records.
 
 | Collection | Soft delete plugin | Delete behavior |
 |------------|:------------------:|-----------------|
 | users | ✅ | Teacher/student delete = `softDelete`; separate inactive state via `/status`; `/restore` |
 | classes, sections, subjects, categories | ✅ | Soft delete; blocked if used |
-| subjectAllocations | ✅ | Blocked if active Monthly Assignments exist |
-| subjectAssignments | ✅ | Soft delete (also clears sharing); **blocked if mark sheets exist** |
+| subjectAllocations | ✅ | Blocked if references remain |
+| Lessons | ✅ | **Blocked if LessonMarks exist** |
 | teachers, students | ❌ | Profiles; state lives on `users` |
-| markSheets, studentAttendance, teacherAttendance | ❌ | History; never deleted |
+| lessonMarks, semesterReports, studentAttendance, teacherAttendance | ❌ | History/report records; never deleted |
 
 - Unique indexes are partial on `isDeleted: false`.
 - Dropdowns for **new** entries filter `isActive: true`. Historical records still show names of deleted/deactivated items.
 - Existing databases: run `node seeds/migrate.softDelete.js` once before deploying (backfills the fields — `isActive: false` becomes deleted — and rebuilds the unique indexes).
-- Assignment categories can't change once mark sheets exist.
 
 ---
 
-## 8. Sharing (Teacher Absent)
+## 8. Lesson Access and Teacher Absence
 
-Short leave = share the Monthly Assignment. Long leave = admin changes the allocation's `mainTeacherId` (old assignments keep the old teacher).
+Lesson marks do not use sharing. A teacher can enter/view marks only for a matching active SubjectAllocation for the Lesson subject, class, section and semester.
 
-- **Who can share:** admin, or the assignment's main teacher. **No chain sharing** — a shared teacher can't re-share.
-- Body: `sharedToTeacherId` (must be an active teacher, not the main teacher, not yourself) and optional `sharedUntil` (future date; omitted = until revoked). UI presets: today / 2 days / until I'm back.
-- Revoke = unshare (main teacher or admin).
-- A shared assignment appears under **Shared With Me** for the receiving teacher until `sharedUntil` passes; expired shares are hidden/forbidden.
-- Marks/attendance saved while shared record the teacher who did the work (`enteredByTeacherId` / `takenByTeacherId`) and the assignment/share owner (`sharedBy`).
-- Admin sees everything: main teacher, shared-to, shared-by.
+When a teacher is absent, attendance remains independently managed through `Teacher.attendanceAssignments`. Admin/allocated teacher Lesson scope rules are not used for student attendance.
 
 ---
 
@@ -225,11 +210,11 @@ Short leave = share the Monthly Assignment. Long leave = admin changes the alloc
 
 **Teacher — student attendance:** call `GET /teachers/me/attendance-classes`, pick a class-section, open *Attendance* for a date → all students default Present → tap Absent with optional reason (quick picks: Sick, Family trip, or typed) → save → one document for the class-section for that day.
 
-**Admin — teacher attendance:** dashboard → *Teacher Attendance – Today* → all teachers default Present, mark absentees with optional reason → save → one document for the whole school for that day. The admin can then share the absent teacher's assignments. Teachers can only *view* their own attendance (e.g. "Present 22/25 – 88%, Absent 3").
+**Admin — teacher attendance:** dashboard → *Teacher Attendance – Today* → all teachers default Present, mark absentees with optional reason → save → one document for the whole school for that day. Teachers can only *view* their own attendance (e.g. "Present 22/25 – 88%, Absent 3").
 
 **Student / parent — progress:** log in with the same phone + password → dashboard with monthly attendance (present/absent counts, %, absent days with reasons) and marks (per subject/category, total and %) → month filter and subject-wise view to spot weak subjects. Own data only; view-only.
 
-**Admin:** manage users, classes, sections, subjects, categories; create allocations; oversee all assignments, marks and attendance; admin dashboard.
+**Admin:** manage users, classes, sections, subjects, categories; create allocations; manage Lessons and marks; oversee attendance and reports; admin dashboard.
 
 ---
 
@@ -241,7 +226,7 @@ Short leave = share the Monthly Assignment. Long leave = admin changes the alloc
 | Endpoint | Subject field | Categories field |
 |----------|---------------|------------------|
 | `GET /subject-allocations`, `/:id` | `subject: { _id, name }` | none |
-| `GET /subject-assignments`, `/:id` | `subject: { _id, name }` | `effectiveCategories: [{ categoryId, name, maxMarks, order }]` |
+| `GET /lessons`, `/:id` | `subjectId` and scoped class/section arrays | `categories: [{ categoryId, name, maxMarks, order, type, timeGuide }]` |
 | `GET /subjects` | – | `defaultCategories` (admin master-data editing only) |
 | `GET /categories` | – | `[{ _id, name }]` for "add category" dropdown |
 
@@ -264,7 +249,7 @@ src/
 │                  rateLimiter, requestId, validate
 ├── modules/<name>/  <name>.model.js · .validator.js · .controller.js · .routes.js · (.helper.js)
 │   auth users categories classes sections subjects teachers students
-│   subjectAllocations subjectAssignments markSheets progressReports
+│   subjectAllocations lessons lessonMarks progressReports semesterReports
 │   studentAttendance teacherAttendance dashboard
 ├── utils/   apiError apiResponse sanitize paginate logger cloudinary checkMagicBytes
 │            cookieOptions sendToken sendEmail sendOtp
@@ -272,7 +257,7 @@ src/
 seeds/       seed.dev.js (destructive) · seed.prod.js
 ```
 
-Rules: 1 model = 1 module folder. `auth/` has **no model** — it uses `User` from `users/`. `progressReports/` and `dashboard/` are computed views without models. Helpers hold shared query/validation logic (e.g. `subjectAssignment.helper.js` builds `effectiveCategories`).
+Rules: 1 model = 1 module folder. `auth/` has **no model** — it uses `User` from `users/`. `progressReports/` and `dashboard/` are computed views without models. Lesson scope, overlap and category normalization are handled by `lessons/lesson.helper.js`.
 
 **Pipeline (`app.js`):** `httpLogger` → `helmet` → `cors` (origins `LOCALHOST` + `FRONTEND_URL`, `credentials: true`) → `cookieParser` → `express.json` (100kb) → `urlencoded` → `mongoSanitize` → `GET /health` → `/api/v1/*` routers → 404 `ApiError` → global `errorHandler`. Express uses `query parser: extended` and `trust proxy: 1`.
 
@@ -348,30 +333,29 @@ Public: `POST /login`, `/forgot-password`, `/forgot-password/otp`, `/verify-otp`
 - `PATCH /teachers/:id/status`, `PATCH /students/:id/status` admin — body `{ isActive: boolean }`. Deactivate also invalidates the user's sessions. Reversible. 404 if deleted.
 - `DELETE /teachers/:id`, `DELETE /students/:id` admin — **soft delete** (`isDeleted`, `deletedAt`, `deletedBy`; works for active and inactive). Hidden everywhere afterwards; sessions invalidated.
 - `POST /teachers/:id/restore`, `POST /students/:id/restore` admin — restores a deleted one as **inactive** (reactivate via `/status`). 409 if its email/phone (or student roll/admission number) was taken meanwhile; 400 if not deleted.
-- Deleted teachers/students never appear in lists or detail (404); they still resolve by name inside old marks, attendance, allocations and assignments.
+- Deleted teachers/students never appear in lists or detail (404); they still resolve by name inside old LessonMarks, attendance and allocations.
 
 ### Allocations (`/subject-allocations`)
 `POST /`, `PATCH /:id`, `DELETE /:id` admin · `GET /`, `GET /:id` admin, teacher. Body: `subjectId, classId, sectionIds[], semesters[], mainTeacherId`. Responses embed `subject: { _id, name }` only.
 
-### Monthly assignments (`/subject-assignments`)
-| Route | Roles | Notes |
-|-------|-------|-------|
-| `POST /` | admin, teacher | `{ allocationId, semester, calendarMonth, academicYear, categoriesOverride?, removedCategoryIds? }`. Teacher must be the allocation's main teacher. 409 on duplicate |
-| `GET /` | admin, teacher | Query: `allocationId, semester, calendarMonth, academicYear, status, page, limit`. Teacher sees own + non-expired shared |
-| `GET /:id` | admin, teacher | Includes `effectiveCategories` |
-| `PATCH /:id` | admin, teacher(main) | `{ categoriesOverride?, removedCategoryIds?, status? }` (at least one). Blocked if completed; category changes blocked if marks exist |
-| `DELETE /:id` | admin | Soft delete; 409 if marks exist |
-| `POST /:id/share` | admin, teacher(main) | `{ sharedToTeacherId, sharedUntil? }` |
-| `POST /:id/unshare` | admin, teacher(main) | Clears sharing |
+### Lessons (`/lessons`)
+- `POST /` admin or allocated teacher: `{ subjectId, name, shortName, order, semester, calendarMonth, academicYear, classIds?, sectionIds?, categories }`.
+- `GET /` admin, teacher: optional subject, semester, calendar month, academic year, class/section, page and limit filters.
+- `GET /:id` admin, teacher.
+- `PATCH /:id` admin or allocated teacher.
+- `DELETE /:id` admin or allocated teacher; blocked if LessonMarks exist.
 
-### Marks (`/mark-sheets`)
-- `POST /bulk` (teacher): `{ assignmentId, sheets: [{ studentId, marks: [{ categoryId, obtainedMarks }] }] }`. Teacher must be the main teacher or hold a non-expired share. Server fills `maxMarks` from the assignment's effective categories, computes totals, and upserts per student.
-- `GET /` (admin, teacher, student): `assignmentId, studentId, monthKey (YYYY-MM), page, limit`. Students are restricted to their own records.
-- `GET /:id`.
+### Lesson marks (`/lesson-marks`)
+- `GET /merged?lessonId=&classId=&sectionId=` — admin or matching allocated teacher; returns active students and saved category marks.
+- `POST /bulk` — admin or matching allocated teacher; body `{ lessonId, classId, sectionId, marks: [{ studentId, categoryMarks }] }`.
+- `GET /suggest?lessonId=&categoryId=&time=` — returns `suggestedMarks` and the Lesson time guide; never auto-fills marks.
 
-### Progress reports (`/progress-reports`)
-- `GET /?studentId=…&monthKey=YYYY-MM` — admin, teacher, student(own).
-- `GET /class?classId=…&sectionId=…&monthKey=YYYY-MM` (+ `page`, `limit`) — admin, teacher.
+### Progress and semester reports
+- `GET /progress-reports/formative?classId=&sectionId=&stage=&academicYear=&subjectId?`
+- `GET /progress-reports/fa-semester?classId=&sectionId=&subjectId=&studentId=&semester=&academicYear=`
+- `GET /semester-reports?classId=&sectionId=&studentId=&semester=&academicYear=`
+- `POST /semester-reports` with student/class/section/semester/academic year plus remarks, achievements and status.
+- `GET /semester-reports/pdf` with the same report query.
 
 ### Student attendance (`/student-attendance`)
 - `POST /` (teacher): `{ classId, sectionId, date: "YYYY-MM-DD", records: [{ studentId, status: "Present"|"Absent", reason? }] }`. Upserts one document per class-section/day; all active students of that class-section are required. Authorized only if the teacher's `attendanceAssignments` contains that class+section (no SubjectAllocation/Assignment check).
@@ -414,7 +398,7 @@ npm run seed:dev   # DESTRUCTIVE: wipes users/profiles/attendance/marks/allocati
 npm run seed:prod
 ```
 
-**Status:** all modules (auth, users, master data, teachers, students, allocations, assignments + sharing, mark sheets, progress reports, both attendance modules, dashboards) are built. The frontend is in a separate repo.
+**Status:** all mounted modules (auth, users, master data, teachers, students, allocations, Lessons, LessonMarks, formative/semester reports, both attendance modules, dashboards) are built. The frontend is in a separate repo.
 
 **Known gaps**
 - `API_KEY` and `PASSWORD_ENCRYPTION_KEY` are declared but nothing enforces them.
@@ -431,8 +415,9 @@ The original design doc differed from the implementation in these places; the co
 | Topic | Original spec | Code |
 |-------|---------------|------|
 | Student identifier | `rollNo` string, `parentName` | `rollNumber` (number), `admissionNumber`, `guardianName`, `guardianPhone` |
-| Mark sheet month field | `month` | `monthKey` (`YYYY-MM`) |
-| Assignment status | `pending / in_progress / completed` | `pending / completed` |
+| Lesson mark collection | `lessonEntries` / `entries` | `lessonMarks` / `categoryMarks` |
+| Lesson marks | entry model stores dynamic `entries` | mark model snapshots class/section/subject/semester/year and category map |
+| Previous monthly assignment workflow | SubjectAssignment + MarkSheet + sharing | Mounted API does not include it; current marks are Lesson/LessonMark based |
 | Teacher attendance admin field | `markedBy` | `takenByAdminId` |
 | Refresh endpoint | `/auth/refresh` | `POST /auth/refresh-token` |
 | User unique indexes | plain unique | unique on phone/email **only among active users** |

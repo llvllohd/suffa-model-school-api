@@ -1,6 +1,6 @@
 # Suffah Model School API
 
-Backend REST API for **SUFFAH MODEL SCHOOL** — a school management system for students, teachers, subject allocation, monthly marks, attendance and progress reports.
+Backend REST API for **SUFFAH MODEL SCHOOL** — a school management system for students, teachers, subject allocation, lesson marks, attendance, formative reports and semester reports.
 
 Built with Node.js, Express and MongoDB. The companion frontend is a Nuxt 4 PWA.
 
@@ -13,10 +13,12 @@ Built with Node.js, Express and MongoDB. The companion frontend is a Nuxt 4 PWA.
 - Role-based access: `admin`, `teacher`, `student` (parent shares the student login)
 - Central User + Profile model: one login per person, with teacher/student profiles linked by `userId`
 - Master data: classes, sections, subjects, mark categories
-- Two-layer teaching setup: long-term **subject allocations** and **monthly subject assignments** (with per-month category overrides and teacher sharing for absences)
-- Bulk mark entry per student per month and semester, with computed totals
+- Long-term **subject allocations** authorize subject, class, section and semester teaching
+- Scoped **Lessons** with 1–6 lesson order, academic year, calendar month, class/section scope and category/time-guide snapshots
+- Bulk **LessonMark** entry per student per lesson, with backend-computed totals and status
+- Formative FA1/FA2/FA3/FA4 and semester FA/SA calculations
+- Stored semester remarks/achievements and semester report PDF generation
 - Student attendance (class/section/day) and teacher attendance (day), plus summaries
-- Computed progress reports per student and per class
 - Role-specific dashboards (admin, teacher, student)
 - Soft delete for master data, with delete blocked when records are in use
 - Zod v4 request validation, pino logging, rate limiting, helmet, NoSQL-injection sanitization
@@ -107,7 +109,7 @@ Authentication is via the `token` cookie set at login. "Own" means the caller on
 
 There is no public registration; the admin creates all accounts.
 
-Account status and soft-delete fields live on `User`, not on the `Teacher` or `Student` profile documents. Soft-delete fields are also used by classes, sections, categories, subjects, subject allocations, and subject assignments. Mark sheets and attendance records are historical records and do not have `isActive` or soft-delete fields.
+Account status and soft-delete fields live on `User`, not on the `Teacher` or `Student` profile documents. Soft-delete fields are also used by classes, sections, categories, subjects, subject allocations, and Lessons. Lesson marks and attendance records are historical records and do not have `isActive` or soft-delete fields.
 
 ### Master data
 
@@ -138,7 +140,7 @@ Account status and soft-delete fields live on `User`, not on the `Teacher` or `S
 | DELETE | `/students/:id` | admin | Soft-delete student |
 | POST | `/students/:id/restore` | admin | Restore soft-deleted student (inactive until reactivated) |
 
-### Subject allocations and monthly assignments
+### Subject allocations
 
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
@@ -146,24 +148,25 @@ Account status and soft-delete fields live on `User`, not on the `Teacher` or `S
 | GET | `/subject-allocations` | admin, teacher | List allocations |
 | GET | `/subject-allocations/:id` | admin, teacher | Get allocation |
 | PATCH | `/subject-allocations/:id` | admin | Update allocation |
-| DELETE | `/subject-allocations/:id` | admin | Delete (blocked if assignments exist) |
-| POST | `/subject-assignments` | admin, teacher (own allocation) | Create monthly assignment |
-| GET | `/subject-assignments` | admin, teacher | List (filter by `academicYear`, `semester`, `calendarMonth`, `allocationId`) |
-| GET | `/subject-assignments/:id` | admin, teacher | Get with effective categories |
-| PATCH | `/subject-assignments/:id` | admin, teacher (own) | Update categories / status |
-| DELETE | `/subject-assignments/:id` | admin | Delete (blocked if mark sheets exist) |
-| POST | `/subject-assignments/:id/share` | admin, teacher (own) | Share with another teacher for a period |
-| POST | `/subject-assignments/:id/unshare` | admin, teacher (own) | Revoke share |
+| DELETE | `/subject-allocations/:id` | admin | Delete (blocked if Lessons or other records remain) |
 
-### Marks and reports
+### Lessons and marks
 
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| POST | `/mark-sheets/bulk` | teacher | Create/update marks for many students |
-| GET | `/mark-sheets` | admin, teacher, student (own) | List mark sheets |
-| GET | `/mark-sheets/:id` | admin, teacher, student (own) | Get mark sheet |
-| GET | `/progress-reports` | admin, teacher, student (own) | Student progress report |
-| GET | `/progress-reports/class` | admin, teacher | Class-wide progress reports |
+| GET | `/lessons` | admin, teacher | Paginated Lessons, with optional subject/semester/month/year/class/section filters |
+| GET | `/lessons/:id` | admin, teacher | Get one Lesson |
+| POST | `/lessons` | admin, teacher (allocated scope) | Create Lesson with class/section scope and categories |
+| PATCH | `/lessons/:id` | admin, teacher (allocated scope) | Update Lesson; locked fields cannot change after marks exist |
+| DELETE | `/lessons/:id` | admin, teacher (allocated scope) | Soft-delete Lesson; blocked if marks exist |
+| GET | `/lesson-marks/merged` | admin, teacher | Get students and their marks for one Lesson/class/section |
+| POST | `/lesson-marks/bulk` | admin, teacher | Bulk upsert category marks for many students |
+| GET | `/lesson-marks/suggest` | admin, teacher | Suggest marks from a Lesson time guide |
+| GET | `/progress-reports/formative` | admin, teacher | Category-wise 10/10 formative report for a stage |
+| GET | `/progress-reports/fa-semester` | admin, teacher | Read-only FA/SA stage calculation for one subject/student |
+| GET | `/semester-reports` | admin, class teacher | Get a semester parent report |
+| POST | `/semester-reports` | admin, class teacher | Save remarks, achievements and draft/final status |
+| GET | `/semester-reports/pdf` | admin, class teacher | Download the semester report PDF |
 
 ### Attendance
 
@@ -185,8 +188,8 @@ Account status and soft-delete fields live on `User`, not on the `Teacher` or `S
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | GET | `/dashboard/admin` | admin | School-wide overview |
-| GET | `/dashboard/teacher` | teacher | Own assignments and classes |
-| GET | `/dashboard/student` | student | Own marks and attendance |
+| GET | `/dashboard/teacher` | teacher | Own allocations, Lessons and classes |
+| GET | `/dashboard/student` | student | Own attendance and latest Lesson mark |
 
 ## Project Structure
 
@@ -199,8 +202,8 @@ src/
 ├── utils/           # ApiError, ApiResponse, sanitizers, pagination, email/OTP, tokens
 └── views/           # Handlebars email templates
 seeds/               # seed.dev.js, seed.prod.js
-suffa.context.md     # Domain + backend spec: roles, permissions, data model, rules, auth, endpoints
-suffa.api.md         # Frontend-facing reference for mounted API endpoints
+.claude/suffa.context.md  # Domain + backend spec
+.claude/suffa.api.md      # Frontend-facing mounted API contract
 ```
 
 ## Notes

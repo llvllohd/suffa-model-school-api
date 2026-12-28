@@ -18,6 +18,9 @@ const { validate } = require('@/middlewares/validate.middleware');
 const { isAuthenticatedUser, authorizeRoles } = require('@/middlewares/auth.middleware');
 const asyncHandlerMiddleware = require('@/middlewares/asyncHandler.middleware');
 
+// Create lesson - classIds and sectionIds are optional in body
+// Empty or missing classIds means all classes
+// Empty or missing sectionIds means all sections
 router.post(
   '/',
   isAuthenticatedUser,
@@ -26,6 +29,8 @@ router.post(
   asyncHandlerMiddleware(createLesson),
 );
 
+// Get lessons - optional classId and sectionId query filters
+// If sent, only lessons applicable to that class/section are returned
 router.get(
   '/',
   isAuthenticatedUser,
@@ -42,6 +47,8 @@ router.get(
   asyncHandlerMiddleware(getLessonById),
 );
 
+// Update lesson - classIds and sectionIds can be changed here
+// Controller checks marks existence before allowing scope narrowing
 router.patch(
   '/:id',
   isAuthenticatedUser,

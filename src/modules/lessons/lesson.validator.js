@@ -39,6 +39,16 @@ const academicYearField = (requiredMsg) =>
     .min(2000, 'Academic year is invalid')
     .max(2100, 'Academic year is invalid');
 
+// Lesson scope ids - array of ObjectIds, duplicates are not allowed
+// Empty array is valid and means all classes or all sections
+const scopeIdsField = (label) =>
+  z
+    .array(objectIdField(label))
+    .max(100, `Cannot have more than 100 ${label}s`)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: `Duplicate ${label} in Lesson`,
+    });
+
 const timeGuideItem = z
   .object({
     marks: reqNumber('Guide marks are required', 'Guide marks must be a number')
@@ -102,9 +112,24 @@ const createLessonSchema = z
     semester: semesterField('Semester is required'),
     calendarMonth: calendarMonthField('Calendar month is required'),
     academicYear: academicYearField('Academic year is required'),
+    // Lesson scope - optional on create
+    // Missing or empty classIds means all classes
+    // Missing or empty sectionIds means all sections
+    classIds: scopeIdsField('Class id').optional(),
+    sectionIds: scopeIdsField('Section id').optional(),
     categories: lessonCategoriesField,
   })
-  .strict();
+  .strict()
+  .refine(
+    (data) =>
+      !data.sectionIds ||
+      data.sectionIds.length === 0 ||
+      (data.classIds && data.classIds.length > 0),
+    {
+      message: 'Class is required when section is selected for a Lesson',
+      path: ['classIds'],
+    },
+  );
 
 const updateLessonSchema = z
   .object({
@@ -127,12 +152,31 @@ const updateLessonSchema = z
     semester: semesterField('Semester must be a number').optional(),
     calendarMonth: calendarMonthField('Calendar month must be a number').optional(),
     academicYear: academicYearField('Academic year must be a number').optional(),
+    // Lesson scope - optional on update
+    // Empty array means all classes or all sections, it is a valid update
+    // Full merged scope check is done in controller with existing DB values,
+    // because update may send only sectionIds and keep old classIds
+    classIds: scopeIdsField('Class id').optional(),
+    sectionIds: scopeIdsField('Section id').optional(),
     categories: lessonCategoriesField.optional(),
   })
   .strict()
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one field is required to update',
-  });
+  })
+  .refine(
+    (data) =>
+      !(
+        data.sectionIds &&
+        data.sectionIds.length > 0 &&
+        data.classIds !== undefined &&
+        data.classIds.length === 0
+      ),
+    {
+      message: 'Class is required when section is selected for a Lesson',
+      path: ['classIds'],
+    },
+  );
 
 // Query values always arrive as strings, so coercion is required here.
 const getLessonsQuerySchema = z
@@ -156,10 +200,19 @@ const getLessonsQuerySchema = z
       .min(2000, 'Academic year is invalid')
       .max(2100, 'Academic year is invalid')
       .optional(),
+    // Scope filter - return only lessons applicable to this class/section
+    // All-classes and all-sections lessons are included automatically
+    // classId and sectionId must be sent together, section alone is ambiguous
+    classId: objectIdField('Class id').optional(),
+    sectionId: objectIdField('Section id').optional(),
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(10),
   })
-  .strict();
+  .strict()
+  .refine((data) => Boolean(data.classId) === Boolean(data.sectionId), {
+    message: 'Class id and Section id must be sent together',
+    path: ['classId'],
+  });
 
 module.exports = {
   createLessonSchema,

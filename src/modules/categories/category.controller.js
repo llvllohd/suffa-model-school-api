@@ -1,6 +1,6 @@
 const Category = require('./category.model');
 const Subject = require('../subjects/subject.model');
-const MarkSheet = require('../markSheets/markSheet.model');
+const LessonMark = require('../lessonMarks/lessonMark.model');
 const Lesson = require('../lessons/lesson.model');
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
@@ -8,15 +8,15 @@ const { sanitizeMasterRecord } = require('@/utils/sanitize');
 
 // Is this category used anywhere - same check for type change and delete
 // 1. Subject defaults - Subject.defaultCategories.categoryId
-// 2. MarkSheet - marks.categoryId (entered marks reference this category)
+// 2. LessonMark - categoryMarks.<categoryId> (entered marks reference this category)
 // 3. Lesson - categories.categoryId
 const isCategoryUsed = async (categoryId) => {
-  const [usedInSubject, usedInMarkSheet, usedInLesson] = await Promise.all([
+  const [usedInSubject, usedInLessonMark, usedInLesson] = await Promise.all([
     Subject.exists({ 'defaultCategories.categoryId': categoryId, isActive: true }),
-    MarkSheet.exists({ 'marks.categoryId': categoryId }),
+    LessonMark.exists({ [`categoryMarks.${categoryId}`]: { $exists: true } }),
     Lesson.exists({ 'categories.categoryId': categoryId, isActive: true }),
   ]);
-  return Boolean(usedInSubject || usedInMarkSheet || usedInLesson);
+  return Boolean(usedInSubject || usedInLessonMark || usedInLesson);
 };
 
 // POST /api/v1/categories - Admin Only
@@ -101,7 +101,7 @@ exports.deleteCategory = async (req, res, next) => {
   if (await isCategoryUsed(category._id)) {
     return next(
       new ApiError(
-        'Cannot delete category. It is already used in Subject, MarkSheet or Lesson.',
+        'Cannot delete category. It is already used in Subject, LessonMark or Lesson.',
         409,
       ),
     );

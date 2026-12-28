@@ -20,7 +20,7 @@ const dateField = z
   .trim()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must use YYYY-MM-DD format');
 
-const entryValueSchema = z
+const categoryMarkValueSchema = z
   .object({
     marks: z
       .number({ error: () => 'Marks must be a number' })
@@ -31,17 +31,9 @@ const entryValueSchema = z
   })
   .strict();
 
-const entriesSchema = z.record(z.string(), entryValueSchema);
+const categoryMarksSchema = z.record(z.string(), categoryMarkValueSchema);
 
-const lessonEntryParamsSchema = z
-  .object({
-    id: reqString('Lesson id is required', 'Lesson id must be a string')
-      .trim()
-      .regex(/^[0-9a-fA-F]{24}$/, 'Lesson id is invalid'),
-  })
-  .strict();
-
-const mergedLessonEntryQuerySchema = z
+const mergedLessonMarkQuerySchema = z
   .object({
     lessonId: objectIdField('Lesson id'),
     classId: objectIdField('Class id'),
@@ -49,22 +41,22 @@ const mergedLessonEntryQuerySchema = z
   })
   .strict();
 
-const bulkLessonEntrySchema = z
+const bulkLessonMarkSchema = z
   .object({
     lessonId: objectIdField('Lesson id'),
     classId: objectIdField('Class id'),
     sectionId: objectIdField('Section id'),
-    entries: z
+    marks: z
       .array(
         z
           .object({
             studentId: objectIdField('Student id'),
-            entries: entriesSchema,
+            categoryMarks: categoryMarksSchema,
           })
           .strict(),
       )
-      .min(1, 'At least one student entry is required')
-      .max(500, 'Cannot save more than 500 student entries'),
+      .min(1, 'At least one student mark is required')
+      .max(500, 'Cannot save more than 500 student marks'),
   })
   .strict();
 
@@ -77,8 +69,7 @@ const timeSuggestionQuerySchema = z
   .strict();
 
 module.exports = {
-  lessonEntryParamsSchema,
-  mergedLessonEntryQuerySchema,
-  bulkLessonEntrySchema,
+  mergedLessonMarkQuerySchema,
+  bulkLessonMarkSchema,
   timeSuggestionQuerySchema,
 };

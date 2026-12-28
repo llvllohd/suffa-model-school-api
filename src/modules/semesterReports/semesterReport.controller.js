@@ -3,29 +3,21 @@ const SemesterReport = require('./semesterReport.model');
 const Student = require('../students/student.model');
 const Teacher = require('../teachers/teacher.model');
 const Subject = require('../subjects/subject.model');
+const SubjectAllocation = require('../subjectAllocations/subjectAllocation.model');
 const Lesson = require('../lessons/lesson.model');
-const LessonEntry = require('../lessonEntries/lessonEntry.model');
+const LessonMark = require('../lessonMarks/lessonMark.model');
 const ApiError = require('@/utils/apiError');
 const ApiResponse = require('@/utils/apiResponse');
 const { getTeacherIdFromUser } = require('../teachers/teacher.helper');
+const {
+  roundToTwo,
+  getSemesterStages,
+  getAssessmentTitle,
+  lessonScopeFilter,
+  calculateSubjectStages,
+} = require('../progressReports/reportCalculation.helper');
 
-const roundToTwo = (value) => Number(value.toFixed(2));
-
-const calculateGroup = (lessons, entryMap, multiplier) => {
-  if (!lessons.length) return null;
-  let obtained = 0;
-  let max = 0;
-  for (const lesson of lessons) {
-    const entry = entryMap.get(String(lesson._id));
-    if (!entry || entry.total === null || entry.total === undefined) return null;
-    obtained += entry.total;
-    max += lesson.totalMax;
-  }
-  if (max <= 0) return null;
-  return roundToTwo((obtained / max) * multiplier);
-};
-
-const buildSemesterReport = async ({ classId, sectionId, studentId, semester }) => {
+const buildSemesterReport = async ({ classId, sectionId, studentId, semester, academicYear }) => {
   const student = await Student.findOne({ _id: studentId, classId, sectionId })
     .populate({
       path: 'userId',
@@ -39,65 +31,68 @@ const buildSemesterReport = async ({ classId, sectionId, studentId, semester }) 
     throw new ApiError('Active student not found in this class and section', 404);
   }
 
-  const subjects = await Subject.find({ isActive: true })
+  // Only subjects allocated to this class, section and semester.
+  // With 8 allocated subjects the total max becomes 400.
+  const allocations = await SubjectAllocation.find({
+    classId,
+    sectionIds: sectionId,
+    semesters: semester,
+    isActive: true,
+  })
+    .select('subjectId')
+    .lean();
+  const allocatedSubjectIds = [
+    ...new Set(allocations.map((allocation) => String(allocation.subjectId))),
+  ];
+
+  const subjects = await Subject.find({ _id: { $in: allocatedSubjectIds }, isActive: true })
     .select('name displayName code')
     .sort({ name: 1 })
     .lean();
-  const subjectIds = subjects.map((subject) => subject._id);
+
   const lessons = await Lesson.find({
-    subjectId: { $in: subjectIds },
+    subjectId: { $in: subjects.map((subject) => subject._id) },
     semester,
+    academicYear,
     isActive: true,
+    ...lessonScopeFilter(classId, sectionId),
   })
     .sort({ subjectId: 1, order: 1 })
     .lean();
 
-  const lessonIds = lessons.map((lesson) => lesson._id);
-  const entries = await LessonEntry.find({
+  const lessonMarks = await LessonMark.find({
     studentId,
-    lessonId: { $in: lessonIds },
+    lessonId: { $in: lessons.map((lesson) => lesson._id) },
+    classId,
+    sectionId,
+    academicYear,
   }).lean();
-  const entryMap = new Map(entries.map((entry) => [String(entry.lessonId), entry]));
+  const marksByLessonId = new Map(lessonMarks.map((mark) => [String(mark.lessonId), mark]));
 
   const subjectsReport = subjects.map((subject) => {
-    const subjectLessons = lessons.filter((lesson) => String(lesson.subjectId) === String(subject._id));
-    const fa1 = calculateGroup(
-      subjectLessons.filter((lesson) => lesson.order === 1 || lesson.order === 2),
-      entryMap,
-      10,
+    const subjectLessons = lessons.filter(
+      (lesson) => String(lesson.subjectId) === String(subject._id),
     );
-    const fa2 = calculateGroup(
-      subjectLessons.filter((lesson) => lesson.order === 3 || lesson.order === 4),
-      entryMap,
-      10,
-    );
-    const sa1 = calculateGroup(
-      subjectLessons.filter((lesson) => lesson.order === 5 || lesson.order === 6),
-      entryMap,
-      30,
-    );
-    const aggregate = fa1 === null || fa2 === null || sa1 === null
-      ? null
-      : roundToTwo(fa1 + fa2 + sa1);
-
     return {
       subjectId: subject._id,
       name: subject.name,
       displayName: subject.displayName || subject.name,
       code: subject.code || null,
-      FA1: fa1,
-      FA2: fa2,
-      SA1: sa1,
-      Aggregate: aggregate,
+      ...calculateSubjectStages(subjectLessons, marksByLessonId, semester),
     };
   });
 
-  const totalObtained = roundToTwo(
-    subjectsReport.reduce((sum, subject) => sum + (subject.Aggregate === null ? 0 : subject.Aggregate), 0),
-  );
+  const isComplete =
+    subjectsReport.length > 0 && subjectsReport.every((subject) => subject.isComplete);
   const totalMax = subjectsReport.length * 50;
-  const percentage = totalMax > 0 ? roundToTwo((totalObtained / totalMax) * 100) : 0;
-  const saved = await SemesterReport.findOne({ studentId, semester }).lean();
+  // No total or percentage for an incomplete report.
+  const totalObtained = isComplete
+    ? roundToTwo(subjectsReport.reduce((sum, subject) => sum + subject.Aggregate, 0))
+    : null;
+  const percentage =
+    isComplete && totalMax > 0 ? roundToTwo((totalObtained / totalMax) * 100) : null;
+
+  const saved = await SemesterReport.findOne({ studentId, semester, academicYear }).lean();
 
   return {
     student: {
@@ -107,9 +102,15 @@ const buildSemesterReport = async ({ classId, sectionId, studentId, semester }) 
       admissionNumber: student.admissionNumber || null,
     },
     class: student.classId ? { _id: student.classId._id, name: student.classId.name } : null,
-    section: student.sectionId ? { _id: student.sectionId._id, name: student.sectionId.name } : null,
+    section: student.sectionId
+      ? { _id: student.sectionId._id, name: student.sectionId.name }
+      : null,
     semester,
+    academicYear,
+    title: getAssessmentTitle(semester),
+    stages: getSemesterStages(semester),
     subjects: subjectsReport,
+    isComplete,
     total: {
       obtained: totalObtained,
       max: totalMax,
@@ -137,15 +138,21 @@ const assertClassTeacherOrAdmin = async (req, classId, sectionId) => {
 
 exports.getSemesterReport = async (req, res, next) => {
   try {
-    const { classId, sectionId, studentId, semester } = req.query;
+    const { classId, sectionId, studentId, semester, academicYear } = req.query;
     await assertClassTeacherOrAdmin(req, classId, sectionId);
     const report = await buildSemesterReport({
       classId,
       sectionId,
       studentId,
       semester: Number(semester),
+      academicYear: Number(academicYear),
     });
-    return ApiResponse.send(res, 200, { semesterReport: report }, 'Semester report fetched successfully');
+    return ApiResponse.send(
+      res,
+      200,
+      { semesterReport: report },
+      'Semester report fetched successfully',
+    );
   } catch (err) {
     return next(err);
   }
@@ -153,7 +160,8 @@ exports.getSemesterReport = async (req, res, next) => {
 
 exports.saveSemesterReport = async (req, res, next) => {
   try {
-    const { studentId, classId, sectionId, semester, remarks, achievements, status } = req.body;
+    const { studentId, classId, sectionId, semester, academicYear, remarks, achievements, status } =
+      req.body;
     await assertClassTeacherOrAdmin(req, classId, sectionId);
 
     const student = await Student.findOne({ _id: studentId, classId, sectionId })
@@ -164,13 +172,14 @@ exports.saveSemesterReport = async (req, res, next) => {
     }
 
     const saved = await SemesterReport.findOneAndUpdate(
-      { studentId, semester: Number(semester) },
+      { studentId, semester: Number(semester), academicYear: Number(academicYear) },
       {
         $set: {
           studentId,
           classId,
           sectionId,
           semester: Number(semester),
+          academicYear: Number(academicYear),
           remarks,
           achievements,
           status: status || 'draft',
@@ -182,7 +191,13 @@ exports.saveSemesterReport = async (req, res, next) => {
     return ApiResponse.send(
       res,
       200,
-      { semesterReport: { remarks: saved.remarks, achievements: saved.achievements, status: saved.status } },
+      {
+        semesterReport: {
+          remarks: saved.remarks,
+          achievements: saved.achievements,
+          status: saved.status,
+        },
+      },
       'Semester report saved successfully',
     );
   } catch (err) {
@@ -192,14 +207,16 @@ exports.saveSemesterReport = async (req, res, next) => {
 
 exports.getSemesterReportPdf = async (req, res, next) => {
   try {
-    const { classId, sectionId, studentId, semester } = req.query;
+    const { classId, sectionId, studentId, semester, academicYear } = req.query;
     await assertClassTeacherOrAdmin(req, classId, sectionId);
     const report = await buildSemesterReport({
       classId,
       sectionId,
       studentId,
       semester: Number(semester),
+      academicYear: Number(academicYear),
     });
+    const [faFirst, faSecond, sa] = report.stages;
 
     const doc = new PDFDocument({ size: 'A4', margin: 40 });
     const chunks = [];
@@ -216,7 +233,7 @@ exports.getSemesterReportPdf = async (req, res, next) => {
 
     doc.fontSize(18).text('SUFFAH MODEL SCHOOL', { align: 'center' });
     doc.moveDown(0.4);
-    doc.fontSize(14).text(`Semester ${report.semester} Report`, { align: 'center' });
+    doc.fontSize(14).text(report.title, { align: 'center' });
     doc.moveDown();
     doc.fontSize(11).text(`Student Name: ${report.student.name || '-'}`);
     doc.text(`Class: ${report.class?.name || '-'}`);
@@ -227,34 +244,48 @@ exports.getSemesterReportPdf = async (req, res, next) => {
 
     const tableTop = doc.y;
     const cols = [40, 260, 330, 400, 470];
-    doc.fontSize(10)
+    doc
+      .fontSize(10)
       .text('Subject', cols[0], tableTop)
-      .text('FA1', cols[1], tableTop)
-      .text('FA2', cols[2], tableTop)
-      .text('SA1', cols[3], tableTop)
+      .text(faFirst, cols[1], tableTop)
+      .text(faSecond, cols[2], tableTop)
+      .text(sa, cols[3], tableTop)
       .text('Aggregate', cols[4], tableTop);
-    doc.moveTo(40, tableTop + 16).lineTo(555, tableTop + 16).stroke();
+    doc
+      .moveTo(40, tableTop + 16)
+      .lineTo(555, tableTop + 16)
+      .stroke();
 
     let y = tableTop + 25;
     report.subjects.forEach((subject) => {
+      const show = (value) => (value === null || value === undefined ? '-' : String(value));
       doc.text(subject.displayName, cols[0], y, { width: 210 });
-      doc.text(subject.FA1 === null ? '-' : String(subject.FA1), cols[1], y);
-      doc.text(subject.FA2 === null ? '-' : String(subject.FA2), cols[2], y);
-      doc.text(subject.SA1 === null ? '-' : String(subject.SA1), cols[3], y);
-      doc.text(subject.Aggregate === null ? '-' : String(subject.Aggregate), cols[4], y);
+      doc.text(show(subject[faFirst]), cols[1], y);
+      doc.text(show(subject[faSecond]), cols[2], y);
+      doc.text(show(subject[sa]), cols[3], y);
+      doc.text(show(subject.Aggregate), cols[4], y);
       y += 22;
     });
 
-    doc.moveDown();
-    doc.text(`Total: ${report.total.obtained} / ${report.total.max}`);
-    doc.text(`Percentage: ${report.total.percentage}%`);
+    doc.y = y + 10;
+    doc.text(
+      report.isComplete
+        ? `Total: ${report.total.obtained} / ${report.total.max}`
+        : 'Total: Incomplete',
+      40,
+      doc.y,
+    );
+    doc.text(
+      `Percentage: ${report.total.percentage === null ? '-' : `${report.total.percentage}%`}`,
+    );
     doc.moveDown();
     doc.text(`Remarks: ${report.remarks || '-'}`);
     doc.moveDown();
     doc.text(`Achievements: ${report.achievements || '-'}`);
     doc.moveDown(2);
-    doc.text('Teacher Sign: ____________________', 40, doc.y);
-    doc.text('Admin / Principal Sign: ____________________', 300, doc.y);
+    const signY = doc.y;
+    doc.text('Teacher Sign: ____________________', 40, signY);
+    doc.text('Admin / Principal Sign: ____________________', 300, signY);
     doc.end();
   } catch (err) {
     return next(err);

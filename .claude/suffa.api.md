@@ -12,7 +12,7 @@ This file documents the API currently mounted by `src/app.js`. It is the fronten
 - Validated body, query, and params schemas are strict: unknown fields are rejected. Endpoints without a query schema ignore extra query parameters.
 - Object IDs are 24-character hexadecimal strings. Most list query IDs are strings; numbers in JSON request bodies must be numbers (not numeric strings).
 - Pagination defaults to `page=1`, `limit=10` unless stated otherwise; maximum limit is 100. Paginated response data includes `pagination: { total, page, pages, limit, hasNextPage, hasPrevPage }`.
-- Soft-delete fields are not universal. `User`, `Class`, `Section`, `Category`, `Subject`, `SubjectAllocation`, and `SubjectAssignment` have `isDeleted`, `deletedAt`, `deletedBy`; these schemas also have `isActive`. Teacher/Student profile records rely on their linked User; mark sheets and attendance records have neither status nor soft-delete fields. Do not submit audit fields.
+- Soft-delete fields are not universal. `User`, `Class`, `Section`, `Category`, `Subject`, `SubjectAllocation`, and `Lesson` have `isDeleted`, `deletedAt`, `deletedBy`; these schemas also have `isActive`. Teacher/Student profile records rely on their linked User; Lesson marks, semester reports and attendance records have neither status nor soft-delete fields. Do not submit audit fields.
 - Common error statuses: `400` invalid input/domain rule, `401` missing/expired authentication, `403` forbidden role/resource access, `404` resource missing, `409` duplicate or conflicting state, `423` locked login, `429` rate limit. Error `message` is user-readable; validation `errors` gives field-level details.
 
 ## Authentication and account endpoints
@@ -86,7 +86,7 @@ Section shape: `{ _id, classId, name, isActive, studentCount? }`; list/detail ma
 | `GET /categories/:id` | Admin, Teacher | ObjectId param. | `200`, `{ category }`. |
 | `POST /categories` | Admin | `{ name, fullForm?, type? }`; name trimmed 2–50 chars, full form trimmed max 100 chars, type `time|marks` (default `marks`). | `201`, `{ category }`. |
 | `PATCH /categories/:id` | Admin | `{ name?, fullForm?, type? }`; at least one field, same field validation. `isActive` cannot be changed here. | `200`, `{ category }`. |
-| `DELETE /categories/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes. Fails with HTTP 400 if used in a subject, assignment, mark sheet, or Lesson. |
+| `DELETE /categories/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes. Fails with HTTP 400 if used in a subject or Lesson. |
 
 Category shape: `{ _id, name, fullForm?, type, isActive }`.
 
@@ -108,47 +108,47 @@ Subject shape: `{ _id, name, displayName?, code?, isActive, defaultCategories: [
 
 | Method and path | Access | Request and validation | Success response |
 |---|---|---|---|
-| `GET /lessons` | Admin, Teacher | `?subjectId=&semester=&page=&limit=`; semester 1–2. | `200`, `{ lessons: [lesson], pagination }`. |
+| `GET /lessons` | Admin, Teacher | `?subjectId=&semester=&calendarMonth=&academicYear=&classId=&sectionId=&page=&limit=`. Semester 1–2; month 1–12; year 2000–2100. Class and section must be sent together. | `200`, `{ lessons: [lesson], pagination }`. |
 | `GET /lessons/:id` | Admin, Teacher | ObjectId param. | `200`, `{ lesson }`. |
-| `POST /lessons` | Admin | `{ subjectId, name, shortName, order, semester, categories }`. Order 1–6; semester 1–2; categories are unique active Category IDs with positive `maxMarks` and optional `timeGuide` entries for time categories. | `201`, `{ lesson }`; duplicate subject/semester/order returns 409. |
-| `PATCH /lessons/:id` | Admin | Any Lesson field except `isActive`, at least one field. If entries exist, Subject/Semester cannot change, category set/max marks cannot change, but time guides can update. | `200`, `{ lesson }`. |
-| `DELETE /lessons/:id` | Admin | ObjectId param. | `200`, `data: null`; soft-deletes. Fails with 409 if Lesson entries exist. |
+| `POST /lessons` | Admin, Teacher | `{ subjectId, name, shortName, order, semester, calendarMonth, academicYear, classIds?, sectionIds?, categories }`. Order 1–6; month 1–12; year 2000–2100; categories are unique active IDs with positive `maxMarks` and optional time guides. Empty or omitted scope arrays mean all classes/sections. | `201`, `{ lesson }`; overlapping scope/order conflict returns 409. |
+| `PATCH /lessons/:id` | Admin, Teacher | Any Lesson field except `isActive`, at least one field. Scope arrays replace scope; selected sections must belong to selected classes. Existing marks lock subject, semester, order, month, year and category configuration. | `200`, `{ lesson }`. |
+| `DELETE /lessons/:id` | Admin, Teacher | ObjectId param. | `200`, `data: null`; soft-deletes. Fails with 409 if Lesson marks exist. |
 
-Lesson shape: `{ _id, subjectId, name, shortName, order, semester, categories: [{ categoryId, name, maxMarks, type, timeGuide: [{ marks, maxTime }] }], totalMax, isActive, ... }`.
+Lesson shape: `{ _id, subjectId, name, shortName, order, semester, calendarMonth, academicYear, classIds, sectionIds, categories: [{ categoryId, name, maxMarks, order, type, timeGuide: [{ marks, maxTime }] }], totalMax, isActive, ... }`.
 
-### Lesson entries
-
-| Method and path | Access | Request and validation | Success response |
-|---|---|---|---|
-| `GET /lesson-entries/merged?lessonId=&classId=&sectionId=` | Admin, Teacher | All IDs required. Teacher must have a matching active SubjectAllocation for the Lesson Subject, class, section, and semester. | `200`, `{ lesson, students: [{ studentId, rollNumber, studentName, entries, total, status }] }`. Missing entries return `entries: {}`, `status: not_started`, `total: null`. |
-| `POST /lesson-entries/bulk` | Admin, Teacher | `{ lessonId, classId, sectionId, entries: [{ studentId, entries: { "<categoryId>": { marks?, time?, date? } } }] }`. Marks decimal allowed; range `0–maxMarks`. Time and date apply to time categories only. Category IDs must belong to the Lesson. Partial saves allowed. | `200`, `{ entries: [{ studentId, entries, total, status, updatedAt }] }`. |
-| `GET /lesson-entries/suggest?lessonId=&categoryId=&time=` | Admin, Teacher | IDs required; `time` must use `M:SS`. | `200`, `{ suggestedMarks, timeGuide }`. Never fills marks automatically. |
-
-Lesson Entry totals and status are backend-computed. `status` is `done`, `pending`, or `not_started`; `total` is `null` while any Lesson category mark is missing.
-
-### Lesson monthly reports
+### Lesson marks
 
 | Method and path | Access | Request and validation | Success response |
 |---|---|---|---|
-| `GET /progress-reports/lesson-monthly?classId=&sectionId=&month=YYYY-MM&subjectId?` | Admin, Teacher | ObjectId class/section required; month required as `YYYY-MM`; optional subject ObjectId. Month January-June maps to Semester 1 and July-December maps to Semester 2 until a month-to-Lesson mapping is added. | `200`, `{ lessonMonthlyReport: { classId, sectionId, month, semester, subjectId, reports } }`. |
+| `GET /lesson-marks/merged?lessonId=&classId=&sectionId=` | Admin, Teacher | All IDs required. Teacher must have a matching active SubjectAllocation and the Lesson must apply to the class/section. | `200`, `{ lesson, students: [{ studentId, rollNumber, studentName, categoryMarks, total, status }] }`. Missing marks return `categoryMarks: {}`, `status: not_started`, `total: null`. |
+| `POST /lesson-marks/bulk` | Admin, Teacher | `{ lessonId, classId, sectionId, marks: [{ studentId, categoryMarks: { "<categoryId>": { marks?, time?, date? } } }] }`. 1–500 students; marks decimal allowed; range `0–maxMarks`. Time and date are valid for time categories. Partial saves allowed. | `200`, `{ marks: [saved rows] }`. |
+| `GET /lesson-marks/suggest?lessonId=&categoryId=&time=` | Admin, Teacher | IDs required; `time` must use `M:SS`. | `200`, `{ suggestedMarks, timeGuide }`. Never fills marks automatically. |
 
-Without `subjectId`, only Admin or a marked Class Teacher may view all subjects. With `subjectId`, a teacher must have an active matching SubjectAllocation for the class, section, subject, and semester. Categories are aggregated across active Lessons and converted to 10/10 using `sum(marks) / sum(maxMarks) * 10`; missing marks return `null`. Attendance is reused from the existing monthly Student Attendance calculation.
+LessonMark totals and status are backend-computed. `status` is `done`, `pending`, or `not_started`; `total` is `null` while any Lesson category mark is missing.
+
+### Formative reports
+
+| Method and path | Access | Request and validation | Success response |
+|---|---|---|---|
+| `GET /progress-reports/formative?classId=&sectionId=&stage=FA1|FA2|FA3|FA4&academicYear=&subjectId?` | Admin, Teacher | ObjectId class/section; stage enum; year 2000–2100; optional subject ObjectId. | `200`, `{ formativeReport: { classId, sectionId, stage, semester, academicYear, subjectId, reports } }`. |
+
+Without `subjectId`, only Admin or a marked Class Teacher may view all subjects. With `subjectId`, a teacher must have an active matching SubjectAllocation or be a marked Class Teacher. Categories are aggregated across active Lessons and converted to 10/10; incomplete categories return `null`.
 
 ### FA / semester calculations
 
 | Method and path | Access | Request and validation | Success response |
 |---|---|---|---|
-| `GET /progress-reports/fa-semester?classId=&sectionId=&subjectId=&studentId=&semester=` | Admin, Teacher | All IDs required; semester `1|2`. Teacher must have a matching active SubjectAllocation or be a marked Class Teacher for the class-section. | `200`, `{ faSemester: { studentId, classId, sectionId, subject, semester, FA1, FA2, SA1, Aggregate, maxAggregate } }`. |
+| `GET /progress-reports/fa-semester?classId=&sectionId=&subjectId=&studentId=&semester=&academicYear=` | Admin, Teacher | All IDs required; semester `1|2`; year 2000–2100. Teacher must have a matching active SubjectAllocation or be a marked Class Teacher. | `200`, `{ faSemester: { studentId, classId, sectionId, subject, semester, academicYear, FA1, FA2, SA1, Aggregate, maxAggregate } }`. |
 
-FA1 uses Lessons 1–2 and scales to 10. FA2 uses Lessons 3–4 and scales to 10. SA1 uses Lessons 5–6 and scales to 30. If a group contains no Lessons or any grouped Lesson Entry has `total: null`, that group is `null`. Aggregate is `null` when any group is `null`; otherwise it is `FA1 + FA2 + SA1`, with a maximum of 50. All values are backend-computed and rounded to 2 decimals.
+Semester 1 uses FA1/FA2/SA1; Semester 2 uses FA3/FA4/SA2. Each stage uses Lessons 1–2, 3–4 and 5–6 respectively. A stage is `null` if a grouped Lesson or mark is incomplete. Aggregate is `null` when any stage is null; otherwise it is the sum, with a maximum of 50. All values are backend-computed and rounded to 2 decimals.
 
 ### Semester reports
 
 | Method and path | Access | Request and validation | Success response |
 |---|---|---|---|
-| `GET /semester-reports?classId=&sectionId=&studentId=&semester=` | Admin, marked Class Teacher | Semester `1|2`; active student must belong to the class and section. | `200`, `{ semesterReport: { student, class, section, semester, subjects, total, remarks, achievements, status } }`. |
-| `POST /semester-reports` | Admin, marked Class Teacher | `{ studentId, classId, sectionId, semester, remarks?, achievements?, status? }`; remarks and achievements max 2000 chars; status `draft|final`. | `200`, `{ semesterReport: { remarks, achievements, status } }`. FA/SA values are never accepted or stored. |
-| `GET /semester-reports/pdf?classId=&sectionId=&studentId=&semester=` | Admin, marked Class Teacher | Same query validation as semester report. | `200 application/pdf`; generated PDF includes student details, subject table, totals, percentage, remarks, achievements, and sign placeholders. |
+| `GET /semester-reports?classId=&sectionId=&studentId=&semester=&academicYear=` | Admin, marked Class Teacher | Semester `1|2`; year 2000–2100; active student must belong to the class and section. | `200`, `{ semesterReport: { student, class, section, semester, academicYear, subjects, total, remarks, achievements, status } }`. |
+| `POST /semester-reports` | Admin, marked Class Teacher | `{ studentId, classId, sectionId, semester, academicYear, remarks?, achievements?, status? }`; remarks and achievements max 2000 chars; status `draft|final`. | `200`, `{ semesterReport: { remarks, achievements, status } }`. FA/SA values are never accepted or stored. |
+| `GET /semester-reports/pdf?classId=&sectionId=&studentId=&semester=&academicYear=` | Admin, marked Class Teacher | Same query validation as semester report. | `200 application/pdf`; generated PDF includes student details, subject table, totals, percentage, remarks, achievements, and sign placeholders. |
 
 ## Teachers and students
 
@@ -194,45 +194,11 @@ Student shape: `{ _id /*Student profile ID*/, rollNumber, admissionNumber?, guar
 | `POST /subject-allocations` | Admin | `{ subjectId, classId, sectionIds, semesters?, mainTeacherId }`; IDs ObjectIds; non-empty unique section IDs; optional non-empty unique semester numbers from `[1,2]`. Subject/class/sections/teacher must be active and sections belong to class. Omitted semesters default to `[1,2]`. | `201`, `{ allocation }`. Overlap returns 409. |
 | `GET /subject-allocations?classId=&subjectId=&page=&limit=` | Admin, Teacher | Optional ObjectId filters; page ≥1; limit 1–100. Teacher sees only own allocations. | `200`, `{ allocations: [allocation], pagination }`. |
 | `GET /subject-allocations/:id` | Admin, Teacher | ObjectId param. Teacher can view only own allocation. | `200`, `{ allocation }`. |
-| `PATCH /subject-allocations/:id` | Admin | At least one of `{ sectionIds?, semesters?, mainTeacherId? }`; same ID/array validation as create. Sections/semesters cannot change after assignments exist. Main teacher must be active. | `200`, `{ allocation }`. Overlap or locked section/semester update returns 409. |
-| `DELETE /subject-allocations/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes. 409 if active monthly assignments exist. |
+| `PATCH /subject-allocations/:id` | Admin | At least one of `{ sectionIds?, semesters?, mainTeacherId? }`; same ID/array validation as create. Sections/semesters are locked after dependent Lessons or marks exist. Main teacher must be active. | `200`, `{ allocation }`. Overlap or locked section/semester update returns 409. |
+| `DELETE /subject-allocations/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes. 409 if references remain. |
 
 Allocation shape: `{ _id, subject: {_id,name}, class: {_id,name}, sections: [{_id,name}], semesters, mainTeacher: teacher, isActive, ... }`.
 
-## Subject assignments
-
-| Method and path | Access | Request and validation | Success response |
-|---|---|---|---|
-| `POST /subject-assignments` | Admin, Teacher | `{ allocationId, semester, calendarMonth, academicYear, categoriesOverride?, removedCategoryIds? }`. IDs ObjectIds; semester 1–2; month 1–12; year 2000–2100. Override is up to 20 unique `{categoryId,maxMarks,order?}` items (`maxMarks` integer 1–1000, order integer ≥1); removed IDs up to 20 unique ObjectIds. Lists cannot overlap. At least one effective category required. Teacher must be allocation's main teacher. | `201`, `{ assignment }`; duplicate allocation/year/semester/month returns 409. |
-| `GET /subject-assignments?allocationId=&semester=&calendarMonth=&academicYear=&status=&page=&limit=` | Admin, Teacher | All optional; IDs ObjectId; semester 1–2; month 1–12; year 2000–2100; status `pending|completed`; page ≥1; limit 1–100. Teacher sees own and unexpired shared assignments. | `200`, `{ assignments: [assignment], pagination }`. |
-| `GET /subject-assignments/:id` | Admin, Teacher | ObjectId param. Teacher must be main or currently shared teacher; expired share returns 403. | `200`, `{ assignment }`. |
-| `PATCH /subject-assignments/:id` | Admin, Main Teacher | At least one of `{ categoriesOverride?, removedCategoryIds?, status? }`; same category validation; status `pending|completed`. Completed assignments cannot be edited. Category changes are blocked with 409 after marks exist; at least one effective category must remain. | `200`, `{ assignment }`. |
-| `DELETE /subject-assignments/:id` | Admin | ObjectId param; no body. | `200`, `data: null`; soft-deletes and clears share state. 409 if marks exist. |
-| `POST /subject-assignments/:id/share` | Admin, Main Teacher | `{ sharedToTeacherId, sharedUntil? }`; teacher ID ObjectId; optional future date. Cannot share completed assignment, to main teacher, or to self. Recipient must be active. | `200`, `{ assignment }`. |
-| `POST /subject-assignments/:id/unshare` | Admin, Main Teacher or original sharer | ObjectId param; no body. | `200`, `data: null`. |
-
-Assignment shape includes `{ _id, allocation, semester, calendarMonth, monthLabel, academicYear, status, isActive, sharedUntil, subject, mainTeacher, sharedToTeacher, sharedBy, categoriesOverride, removedCategoryIds, effectiveCategories }`. `effectiveCategories` is sorted `{ categoryId, name, maxMarks, order }[]`; use it rather than subject defaults. Effective categories are snapshotted when an assignment is created and when its category settings are changed, so later subject-default edits do not affect the assignment or its marks.
-
-## Mark sheets and progress reports
-
-### Mark sheets
-
-| Method and path | Access | Request and validation | Success response |
-|---|---|---|---|
-| `POST /mark-sheets/bulk` | Teacher | `{ assignmentId, sheets: [{ studentId, marks: [{ categoryId, obtainedMarks }] }] }`; all IDs ObjectIds; arrays non-empty; `obtainedMarks` number ≥0. Body is strict; do not send `maxMarks`. Each student must be active and within allocation class/sections; marks must include every effective category exactly once and not exceed its max. Duplicate students/categories rejected. | `200`, `{ markSheets: [markSheet] }`; transaction is all-or-nothing. |
-| `GET /mark-sheets?assignmentId=&studentId=&monthKey=&page=&limit=` | Admin, Teacher, Student | Optional IDs; month key `YYYY-MM`; page ≥1; limit 1–100. Teacher must send `assignmentId` and have main/shared access. Student sees own marks only; requesting another student's ID returns 403. | `200`, `{ markSheets: [markSheet], pagination }`. |
-| `GET /mark-sheets/:id` | Admin, Teacher, Student | ObjectId param. Teacher assignment access required; student can read own sheet only. | `200`, `{ markSheet }`. |
-
-Mark-sheet shape: `{ _id, assignment: {_id,semester,calendarMonth,academicYear,status}, student, enteredByTeacher, semester, monthKey, marks: [{categoryId,name,obtainedMarks,maxMarks}], total, totalMax, ... }`. There is no delete endpoint.
-
-### Progress reports
-
-| Method and path | Access | Request and validation | Success response |
-|---|---|---|---|
-| `GET /progress-reports?studentId=&monthKey=` | Admin, Teacher, Student | Required student ObjectId and `YYYY-MM`. Student may request own report only. Teacher must have taught/shared at least one marked assignment for that student/month. | `200`, `{ progressReport }`; 404 if no marks. |
-| `GET /progress-reports/class?classId=&sectionId=&monthKey=&page=&limit=` | Admin, Teacher | Required ObjectIds and `YYYY-MM`; page ≥1; limit 1–100 (default 20). Teacher must have entered marks in that class/section/month. | `200`, `{ progressReports: [progressReport], pagination }`; rank is computed across the full class before page slicing. Students receive 403. |
-
-Individual `progressReport`: `{ student: {_id,rollNumber,name,phone}, classId, sectionId, semester, monthKey, subjects: [{assignmentId,subject:{_id,name},total,totalMax,percentage,grade,marks}], overall: {total,totalMax,percentage,grade} }`. Class rows use this shape with `rank`.
 
 ## Attendance
 
@@ -268,9 +234,9 @@ All dashboard endpoints accept only optional `date` (`YYYY-MM-DD`) and `monthKey
 
 | Method and path | Access | Response |
 |---|---|---|
-| `GET /dashboard/admin` | Admin | `200`, `{ dashboard: { date, monthKey, counts:{totalStudents,totalTeachers,totalClasses,totalSubjects,totalAssignments,totalMarkSheets}, today:{studentAttendance:{total,present,absent,percentage,classesTaken},teacherAttendance:{total,present,absent,percentage,taken}}, month:{studentAttendance:{total,present,absent,percentage},teacherAttendance:{total,present,absent,percentage}} } }` |
-| `GET /dashboard/teacher` | Teacher | `200`, `{ dashboard: { date, monthKey, counts:{myClasses,myAllocations,myAssignments}, today:{classesTaken,pendingToday}, month:{classesTaken}, myAttendance:{totalDays,totalPresent,totalAbsent,percentage} } }` |
-| `GET /dashboard/student?monthKey=` | Student | `200`, `{ dashboard: { monthKey, student:{className,sectionName,rollNumber}, myAttendance:{totalDays,totalPresent,totalAbsent,percentage}, latestMarkSheet: object|null } }` |
+| `GET /dashboard/admin` | Admin | `200`, `{ dashboard: { date, monthKey, counts:{totalStudents,totalTeachers,totalClasses,totalSubjects,totalLessons,totalLessonMarks}, today:{studentAttendance:{total,present,absent,percentage,classesTaken},teacherAttendance:{total,present,absent,percentage,taken}}, month:{studentAttendance:{total,present,absent,percentage},teacherAttendance:{total,present,absent,percentage}} } }` |
+| `GET /dashboard/teacher` | Teacher | `200`, `{ dashboard: { date, monthKey, counts:{myClasses,myAllocations,myLessons}, today:{classesTaken,pendingToday}, month:{classesTaken}, myAttendance:{totalDays,totalPresent,totalAbsent,percentage} } }` |
+| `GET /dashboard/student?monthKey=` | Student | `200`, `{ dashboard: { monthKey, student:{className,sectionName,rollNumber}, myAttendance:{totalDays,totalPresent,totalAbsent,percentage}, latestLessonMark: object|null } }` |
 
 ## Health
 

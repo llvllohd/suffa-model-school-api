@@ -2,16 +2,15 @@ const express = require('express');
 const router = express.Router();
 
 const {
-  getMergedLessonEntries,
-  bulkSaveLessonEntries,
+  getMergedLessonMarks,
+  bulkSaveLessonMarks,
   getTimeGuideSuggestion,
-} = require('./lessonEntry.controller');
+} = require('./lessonMark.controller');
 const {
-  mergedLessonEntryQuerySchema,
-  bulkLessonEntrySchema,
+  mergedLessonMarkQuerySchema,
+  bulkLessonMarkSchema,
   timeSuggestionQuerySchema,
-  lessonEntryParamsSchema,
-} = require('./lessonEntry.validator');
+} = require('./lessonMark.validator');
 const { validate } = require('@/middlewares/validate.middleware');
 const { isAuthenticatedUser, authorizeRoles } = require('@/middlewares/auth.middleware');
 const asyncHandlerMiddleware = require('@/middlewares/asyncHandler.middleware');
@@ -20,8 +19,8 @@ router.get(
   '/merged',
   isAuthenticatedUser,
   authorizeRoles('admin', 'teacher'),
-  validate(mergedLessonEntryQuerySchema, 'query'),
-  asyncHandlerMiddleware(getMergedLessonEntries),
+  validate(mergedLessonMarkQuerySchema, 'query'),
+  asyncHandlerMiddleware(getMergedLessonMarks),
 );
 
 router.get(
@@ -36,8 +35,8 @@ router.post(
   '/bulk',
   isAuthenticatedUser,
   authorizeRoles('admin', 'teacher'),
-  validate(bulkLessonEntrySchema),
-  asyncHandlerMiddleware(bulkSaveLessonEntries),
+  validate(bulkLessonMarkSchema),
+  asyncHandlerMiddleware(bulkSaveLessonMarks),
 );
 
 module.exports = router;

@@ -21,14 +21,12 @@ const subjectRoutes = require('@/modules/subjects/subject.routes');
 const teacherRoutes = require('@/modules/teachers/teacher.routes');
 const studentRoutes = require('@/modules/students/student.routes');
 const subjectAllocationRoutes = require('@/modules/subjectAllocations/subjectAllocation.routes');
-const subjectAssignmentRoutes = require('@/modules/subjectAssignments/subjectAssignment.routes');
-const markSheetRoutes = require('@/modules/markSheets/markSheet.routes');
 const progressReportRoutes = require('@/modules/progressReports/progressReport.routes');
 const studentAttendanceRoutes = require('@/modules/studentAttendance/studentAttendance.routes');
 const teacherAttendanceRoutes = require('@/modules/teacherAttendance/teacherAttendance.routes');
 const dashboardRoutes = require('@/modules/dashboard/dashboard.routes');
 const lessonRoutes = require('@/modules/lessons/lesson.routes');
-const lessonEntryRoutes = require('@/modules/lessonEntries/lessonEntry.routes');
+const lessonMarkRoutes = require('@/modules/lessonMarks/lessonMark.routes');
 const semesterReportRoutes = require('@/modules/semesterReports/semesterReport.routes');
 
 const app = express();
@@ -89,14 +87,12 @@ app.use('/api/v1/subjects', subjectRoutes); // CRUD subjects
 app.use('/api/v1/teachers', teacherRoutes); // CRUD teachers
 app.use('/api/v1/students', studentRoutes); // CRUD students
 app.use('/api/v1/subject-allocations', subjectAllocationRoutes); // CRUD subject allocations
-app.use('/api/v1/subject-assignments', subjectAssignmentRoutes); // CRUD subject assignments
-app.use('/api/v1/mark-sheets', markSheetRoutes); // CRUD mark sheets
 app.use('/api/v1/progress-reports', progressReportRoutes); // Progress reports
 app.use('/api/v1/student-attendance', studentAttendanceRoutes); // Student attendance - Teacher takes, Admin/Teacher view, Student views own
 app.use('/api/v1/teacher-attendance', teacherAttendanceRoutes); // Teacher attendance - Admin takes, Teacher views own
 app.use('/api/v1/dashboard', dashboardRoutes); // Admin/Teacher/Student dashboards
 app.use('/api/v1/lessons', lessonRoutes); // Lesson CRUD
-app.use('/api/v1/lesson-entries', lessonEntryRoutes); // Lesson entry merged screen, bulk save, time suggestion
+app.use('/api/v1/lesson-marks', lessonMarkRoutes); // Lesson marks merged screen, bulk save, time suggestion
 app.use('/api/v1/semester-reports', semesterReportRoutes); // Semester parent report and PDF
 
 // ==================== 8. UNKNOWN ROUTE HANDLER ====================

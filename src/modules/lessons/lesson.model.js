@@ -94,6 +94,28 @@ const lessonSchema = new mongoose.Schema(
       min: [2000, 'Academic year is invalid'],
       max: [2100, 'Academic year is invalid'],
     },
+    // Lesson scope - which classes this Lesson belongs to.
+    // Empty array means all classes.
+    // Example: [] = all classes, [Class5] = only Class 5,
+    // [Class5, Class6] = Class 5 and Class 6.
+    classIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Class',
+      },
+    ],
+    // Lesson scope - which sections this Lesson belongs to.
+    // Empty array means all sections of the selected classes.
+    // Example: classIds [Class5] + sectionIds [] = 5-A, 5-B, all sections.
+    // Example: classIds [Class5] + sectionIds [5-A] = only 5-A.
+    // If sectionIds is filled, classIds must also be filled.
+    // This rule is checked in lesson.helper validateLessonScope.
+    sectionIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Section',
+      },
+    ],
     categories: {
       type: [lessonCategorySchema],
       default: [],
@@ -117,12 +139,18 @@ const lessonSchema = new mongoose.Schema(
 
 lessonSchema.plugin(softDelete);
 
-// Academic year is part of the key so next year's L1 does not clash with this year's.
-lessonSchema.index(
-  { subjectId: 1, semester: 1, order: 1, academicYear: 1 },
-  { unique: true, partialFilterExpression: { isDeleted: false } },
-);
+// No unique index on order anymore.
+// Same order is allowed for different classes or sections,
+// for example Class 5-A Lesson 1 and Class 5-B Lesson 1.
+// Order uniqueness inside overlapping scope is checked in controller,
+// because MongoDB index cannot understand empty array means all.
+lessonSchema.index({ subjectId: 1, semester: 1, order: 1, academicYear: 1 });
 lessonSchema.index({ subjectId: 1, semester: 1, isActive: 1 });
 lessonSchema.index({ academicYear: 1, calendarMonth: 1, isActive: 1 });
+// Fast scope filtering by class and section.
+// Two separate indexes because MongoDB does not allow two array
+// fields in one index (parallel arrays error).
+lessonSchema.index({ classIds: 1 });
+lessonSchema.index({ sectionIds: 1 });
 
 module.exports = mongoose.model('Lesson', lessonSchema);
